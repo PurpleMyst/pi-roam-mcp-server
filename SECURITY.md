@@ -1,0 +1,24 @@
+# Security model
+
+**Only give this plugin to clients you would trust with a shell.** Each new client is a distinct, non-owner Roam person, initially a Global Editor. Separate identities give attribution and Roam permission checks. They do not provide isolation between processes running under the same OS user.
+
+## Boundaries
+
+- MCP authentication is limited to the plugin’s local POST route. Normal Roam sessions are not connector credentials, and connector credentials cannot sign in to Roam. Query-string tokens are not accepted.
+- Private workspaces and None roles restrict native APIs. They do not restrict what an authorized shell or a machine with broad file permissions can access. That may include other clients’ files, the owner socket and credentials.
+- Use a separate identity and, if applicable, a dedicated restricted tunnel for each client. Do not expose the HTTP listener publicly. Treat messages, commands, files and tool output as untrusted input to the client.
+- Keep the Pi data directory private. `roam-mcp/` stores the registry, readable bearer header files, tunnel keys, a local activity log and a SQLite database containing webhook signing secrets. Protect backups the same way. The repository does not need these files.
+- Webhooks disclose event times and identifiers to their callback operator. See [session events](docs/events.md) for signing, expiry and retry behavior.
+
+## If a credential leaks
+
+Revoke the affected alias from a trusted local terminal. Stop the tunnel and revoke its provider key if applicable. Rotate other reachable credentials and inspect the host if shell access may have been used. Review Roam People, roles and history; the local activity log is not tamper-proof.
+
+```sh
+node cli.ts revoke reviewer --yes
+node cli.ts activity
+```
+
+## Report a vulnerability
+
+Contact the repository owner privately through the hosting service. Do not post credentials, private transcripts or exploitable details in a public issue. Include the affected commit, Pi Roam version and a minimal reproduction with dummy data.

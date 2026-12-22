@@ -1,0 +1,25 @@
+# Development
+
+Use Node.js 26.15.1 or later and npm. The plugin binds to the host’s API at runtime. Development uses the Pi Roam version pinned in `package-lock.json`. Keep the working copy outside the Pi data directory.
+
+```sh
+npm ci --ignore-scripts
+npm run check
+npm test
+```
+
+The checks cover TypeScript, Biome and `pi-roam plugin check`. Tests use real temporary Pi servers with isolated homes and a faux model. They exercise authorization, sender identity, transcript catch-up, request eligibility and webhook signatures. They do not talk to a live ChatGPT account.
+
+## Optional Linux tunnel checks
+
+Install a trusted `tunnel-client` executable and `/usr/bin/setpriv`. Version 0.0.23 was tested. The optional tests use a local proxy and a loopback control-plane stand-in with a dummy key.
+
+```sh
+ROAM_MCP_TEST_CLIENT=/path/to/tunnel-client npm test
+```
+
+## Before submitting a change
+
+- Test the public MCP call or owner command, including an access-denied case where appropriate. Do not point tests at a personal Pi.
+- Keep plugin titles, versions, `tools/list` descriptions and the [tool reference](docs/tools.md) consistent. Do not log request bodies, tokens, file contents or command output.
+- `npm run format` formats source. Check the resulting diff before committing. Never include a real Pi data directory or a tunnel executable.

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="144" viewBox="0 0 760 144" role="img" aria-label="Reviewer sends a message to an existing Pi Roam session. A signed webhook reports the next change.">
+  <title>One session, two ways to interact</title>
+  <style>
+    .panel { fill:#f6f8fa; stroke:#d0d7de }
+    .line, .mark { stroke:#0d9488; fill:none; stroke-linecap:round; stroke-linejoin:round }
+    .line { stroke-width:1.75 }
+    .mark { stroke-width:2.4 }
+    .dot { fill:#0d9488 }
+    text { text-anchor:middle; font:600 19px -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif; fill:#1f2328 }
+    .hint { font-weight:400; font-size:15px; fill:#59636e }
+    .wire { font:15px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace }
+    @media (prefers-color-scheme:dark) {
+      .panel { fill:#161b22; stroke:#30363d }
+      text { fill:#e6edf3 }
+      .hint { fill:#9198a1 }
+      .line, .mark { stroke:#2dd4bf }
+      .dot { fill:#2dd4bf }
+    }
+    @media (prefers-reduced-motion:no-preference) {
+      .dot { animation:send 6s ease-in-out 2 both }
+      .return { animation-delay:2.5s; animation-direction:reverse }
+    }
+    @keyframes send {
+      0%, 42%, 100% { opacity:0 }
+      0% { transform:translateX(-141px) }
+      5%, 37% { opacity:1 }
+      42%, 100% { transform:translateX(141px) }
+    }
+  </style>
+  <rect class="panel" x="1" y="7" width="201" height="130" rx="13"/>
+  <rect class="panel" x="558" y="7" width="201" height="130" rx="13"/>
+  <g class="mark">
+    <path d="M91 33h21a4 4 0 0 1 4 4v18a4 4 0 0 1-4 4H91a4 4 0 0 1-4-4V37a4 4 0 0 1 4-4z M93 41l5 5-5 5 M103 51h7"/>
+    <path d="M648 33h21a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4h-13l-9 7v-7a4 4 0 0 1-3-4V37a4 4 0 0 1 4-4z M651 41h15 M651 47h10"/>
+  </g>
+  <text x="101" y="86">Reviewer</text>
+  <text class="hint" x="101" y="109">MCP client</text>
+  <text x="659" y="86">Pi Roam</text>
+  <text class="hint" x="659" y="109">Existing session</text>
+  <text class="wire" x="380" y="36">roam_send</text>
+  <path class="line" d="M224 53h312m-7-6 7 6-7 6"/>
+  <circle class="dot" cx="380" cy="53" r="4"/>
+  <path class="line" d="M536 89H224m7 6-7-6 7-6"/>
+  <circle class="dot return" cx="380" cy="89" r="4"/>
+  <text class="wire" x="380" y="117">roam.session.updated</text>
+</svg>

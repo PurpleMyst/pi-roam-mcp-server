@@ -1,0 +1,17 @@
+node_modules/
+.local/
+*.log
+.env
+coverage/
+.env.*
+!.env.example
+*.authorization
+*.key
+*.pem
+*.sqlite*
+*.health
+*.jsonl*
+people.json
+tunnel-client
+roam-mcp/
+.DS_Store

@@ -1,0 +1,8 @@
+{
+	"name": "purplemyst.mcp",
+	"version": "0.1.0",
+	"title": "Pi Roam MCP Server",
+	"description": "Connect MCP clients to Pi Roam as separate people. Read, message and follow existing sessions.",
+	"requires": ["pi.sessions", "pi.coding", "pi.markdown-documents"],
+	"default": "on"
+}
