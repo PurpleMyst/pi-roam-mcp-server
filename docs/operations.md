@@ -36,10 +36,10 @@ Continue with [client setup](../README.md#-quick-start). The server uses Pi Roam
 Each alias maps to one stable Roam person, independently of the name supplied by an MCP client. Use separate aliases for different clients. Creating an alias applies Global Editor once. Subsequent permission changes in Roam survive rotation and restart.
 
 ```sh
-node cli.ts create reviewer --name "Reviewer"
+node cli.ts create dot --name "ChatGPT Dot"
 node cli.ts status
 node cli.ts activity
-node cli.ts rotate reviewer
+node cli.ts rotate dot
 node cli.ts --help
 ```
 
@@ -52,7 +52,7 @@ node cli.ts --help
 To retire a client permanently, revoke it before removing the plugin. Revocation disables the alias, stops its poller and removes local credentials. Existing calls may already have run. The native person, roles, history and any provider-side key remain.
 
 ```sh
-node cli.ts revoke reviewer --yes
+node cli.ts revoke dot --yes
 ```
 
 To pause the plugin for everyone on the default Pi, or remove the folder source:

@@ -9,11 +9,11 @@
 
 [**Install**](#-install) · [Start](#-quick-start) · [Try](#-examples) · [Tools](#-tools) · [Help](#-troubleshooting)
 
-<img src=".github/readme/session.svg" width="760" alt="In the Android review session, Sam asks who can test this. The MCP client uses roam_send in chat mode and “I’ll test it.” appears under Reviewer.">
+<img src=".github/readme/session.svg" width="760" alt="In the Android review session, Sam asks who can test it. ChatGPT Dot replies “I’ll test it.” using roam_send in chat mode.">
 
 </div>
 
-ChatGPT posts as **Reviewer**. You set its role in **Share**.
+**ChatGPT Dot** participates in your sessions under its own name, just like anyone else.
 
 ## <img src=".github/readme/icon-package.svg" width="24" align="absmiddle" alt="" id="-install"> Install
 
@@ -59,20 +59,20 @@ Use the matching data directory in the next step. [Choosing your Pi →](docs/op
    pi-roam paths
    ```
 
-2. Replace `/data` with that path. From the checkout, create a person named **Reviewer** for this client.
+2. Replace `/data` with that path. From the checkout, create a person for the client. `dot` is the local alias. **ChatGPT Dot** is the name people see on your Pi.
 
    ```sh
    export ROAM_MCP_DIR=/data
-   node cli.ts create \
-     reviewer --name Reviewer
+   node cli.ts create dot \
+     --name "ChatGPT Dot"
    node cli.ts status
    ```
 
-   In **This Pi → All people**, find **Reviewer**. Check its roles before handing over access.
+   In **This Pi → All people**, find **ChatGPT Dot**. Before connecting, check its roles. To change one, open **Share** on the project or session and select **ChatGPT Dot**.
 
 3. Connect the client to **Pi Roam MCP Server** using one of these routes:
 
-   - **Local client:** Choose Streamable HTTP. Use the URL from `status` and set `Authorization` from the private file it lists for Reviewer. The value includes `Bearer `. Never paste it into a chat.
+   - **Local client:** Choose Streamable HTTP. Use the URL from `status` and set `Authorization` from the private file it lists for `dot`. The value includes `Bearer `. Never paste it into a chat.
    - **ChatGPT:** Follow the [OpenAI tunnel guide](docs/tunnel.md). The plugin adds the credential locally.
 
 4. Ask the client for a read-only check:
@@ -83,13 +83,13 @@ Use the matching data directory in the next step. [Choosing your Pi →](docs/op
    name and role at Global.
    ```
 
-   Expect **Reviewer** and **Editor** unless you changed the role. Compare the person ID from `roam_whoami` with `status`.
+   Expect **ChatGPT Dot** and **Editor** at **Global** unless you changed the role. Compare the person ID from `roam_whoami` with `status`.
 
 ## <img src=".github/readme/icon-messages-square.svg" width="24" align="absmiddle" alt="" id="-examples"> Examples
 
 ### Catch up on a session you started
 
-Ask Reviewer about a conversation already on your Pi:
+Ask ChatGPT Dot about a conversation already on your Pi:
 
 ```text
 In the Android review
@@ -97,7 +97,7 @@ session, what did Sam ask?
 Don’t post a reply.
 ```
 
-Reviewer finds the session with `roam_sessions` and reads its main conversation with `roam_read`.
+ChatGPT Dot finds the session with `roam_sessions` and reads its main conversation with `roam_read`.
 
 ### Leave a note for people
 
@@ -112,7 +112,7 @@ To post the reply shown above, call `roam_send` with the session ID returned by 
 }
 ```
 
-`chat` posts as Reviewer without starting an agent turn. The agent can see the note later. Use a fresh `request_id` for each message and reuse it only to retry the same send.
+`chat` posts as ChatGPT Dot without starting an agent turn. The agent can see the note later. Use a fresh `request_id` for each message and reuse it only to retry the same send.
 
 <details>
 <summary><b>Send work to the main agent instead</b></summary>
@@ -190,16 +190,16 @@ See recent calls by person without recording prompts or tool output:
 node cli.ts activity
 ```
 
-Replace Reviewer’s credential without changing the person or their roles. Update any direct client with the new header:
+Replace ChatGPT Dot’s credential without changing the person or their roles. Update any direct client with the new header:
 
 ```sh
-node cli.ts rotate reviewer
+node cli.ts rotate dot
 ```
 
 To retire the client permanently, revoke the alias. This preserves the person and their history. [Removal and tunnel keys →](docs/operations.md#disable-or-remove)
 
 ```sh
-node cli.ts revoke reviewer \
+node cli.ts revoke dot \
   --yes
 ```
 
@@ -220,14 +220,14 @@ config:
 flowchart TB
     classDef place fill:#0d94881a,stroke:#0d9488,stroke-width:1.5px
     C["ChatGPT"]:::place --> S["Pi Roam MCP Server"]:::place
-    S --> R(["Reviewer"]):::place
-    R --> A["Android project<br/>Editor"]:::place
-    R --> W["Website project<br/>Viewer"]:::place
+    S --> D(["ChatGPT Dot"]):::place
+    D --> A["Android project<br/>Editor"]:::place
+    D --> W["Website project<br/>Viewer"]:::place
 ```
 
 - **One Pi.** Your Pi is your installation of Pi Roam. Install the plugin once, then create a person for each client.
-- **Different roles.** In Coding, each project is a workspace. Reviewer can be an Editor in Android and a Viewer in Website. Sessions inherit the project’s roles unless you override them or make a session **Private**.
-- **Inside a session.** The main agent and any subagents each have their own conversation. Reviewer takes part in the main conversation as a person, not as another agent.
+- **Different roles.** In Coding, each project is a workspace. ChatGPT Dot can be an Editor in Android and a Viewer in Website. Sessions inherit the project’s roles unless you override them or make a session **Private**.
+- **Inside a session.** The main agent and any subagents each have their own conversation. ChatGPT Dot takes part in the main conversation as a person, not as another agent.
 
 ## <img src=".github/readme/icon-life-buoy.svg" width="24" align="absmiddle" alt="" id="-troubleshooting"> Troubleshooting
 
@@ -255,12 +255,12 @@ Check that your Pi is running and `purplemyst.mcp` is active. Set `ROAM_MCP_DIR`
 node cli.ts status
 ```
 
-Look for an enabled `reviewer` entry. Use its URL and current header file, not your browser sign-in. If the client accepts a token only, omit the `Bearer ` prefix. [ChatGPT tunnel checks →](docs/tunnel.md#if-the-connection-fails)
+Look for an enabled `dot` entry. Use its URL and current header file, not your browser sign-in. If the client accepts a token only, omit the `Bearer ` prefix. [ChatGPT tunnel checks →](docs/tunnel.md#if-the-connection-fails)
 
 </details>
 
 <details>
-<summary><b>Reviewer can’t find my session</b></summary>
+<summary><b>ChatGPT Dot can’t find my session</b></summary>
 
 <br>
 
@@ -269,7 +269,7 @@ Call roam_whoami, then list
 sessions with roam_sessions.
 ```
 
-Check that the client is Reviewer. Open **Share** on the session to see its role. A **Private** session can block a role inherited from the project. Give Reviewer **Viewer** there if it only needs to read.
+Check that the client is ChatGPT Dot. Open **Share** on the session to see its role. A **Private** session can block a role inherited from the project. Give ChatGPT Dot **Viewer** there if it only needs to read.
 
 </details>
 
