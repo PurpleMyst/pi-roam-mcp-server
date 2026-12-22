@@ -2,8 +2,9 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { accessSync, constants, lstatSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { openTunnelHop } from "./tunnel-http.ts";
 
-// The tunnel sees only its own API key and a header file. Never inherit provider credentials,
+// Give the client only its API key path and a private socket. Never inherit provider credentials,
 // an ambient proxy, another tunnel's configuration or its admin profile from the Pi process.
 export function installed(dir: string, alias: string) {
 	if (process.platform !== "linux") return false;
@@ -47,7 +48,9 @@ export class Tunnel {
 				else
 					try {
 						rmSync(this.healthFile, { force: true });
-						const header = `Authorization: file:${join(dir, `${alias}.authorization`)}`;
+						const authorization = readFileSync(join(dir, `${alias}.authorization`), "utf8").trim();
+						await using hop = await openTunnelHop(target, authorization);
+						if (signal.aborted) return;
 						const child = spawn(
 							"/usr/bin/setpriv",
 							[
@@ -65,13 +68,9 @@ export class Tunnel {
 								"--health.url-file",
 								this.healthFile,
 								"--mcp.server-url",
-								target,
+								hop.binding,
 								"--mcp.oauth-discovery",
 								"disabled",
-								"--mcp.extra-headers",
-								header,
-								"--mcp.discovery-extra-headers",
-								header,
 							],
 							{ cwd: dir, env: { HOME: dir, PATH: "/usr/bin:/bin" }, stdio: "ignore" },
 						);

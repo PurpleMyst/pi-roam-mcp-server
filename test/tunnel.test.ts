@@ -11,6 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { McpClient, STATELESS_PROTOCOL_VERSION, StreamableHttpTransport } from "@earendil-works/pi-roam/v1/server";
 import { control } from "../control.ts";
+import { openTunnelHop } from "../tunnel-http.ts";
 import { fixture, root } from "./pi.ts";
 
 const binary = process.env.ROAM_MCP_TEST_CLIENT;
@@ -25,20 +26,18 @@ async function waitFor<T>(check: () => Promise<T | undefined>): Promise<T> {
 }
 
 test("real proxy discovers, injects only on the last hop and calls as the correct person", { skip }, async (t) => {
-	const { server, url, person } = await fixture(t);
+	const { server, url, person, authorization } = await fixture(t);
 	const dir = server.dataDir;
 	const file = join(dir, "dev.url");
-	const header = `Authorization: file:${join(dir, "roam-mcp/reviewer.authorization")}`;
+	await using hop = await openTunnelHop(url, authorization);
 	const child = spawn(
 		resolve(binary!),
-		["dev", "proxy", "--mcp-server-url", url, "--url-file", file, "--duration", "60s"],
+		["dev", "proxy", "--mcp-server-url", hop.binding, "--url-file", file, "--duration", "60s"],
 		{
 			env: {
 				HOME: dir,
 				PATH: "/usr/bin:/bin",
 				MCP_OAUTH_DISCOVERY: "disabled",
-				MCP_EXTRA_HEADERS: header,
-				MCP_DISCOVERY_EXTRA_HEADERS: header,
 			},
 			stdio: "ignore",
 		},
@@ -83,16 +82,56 @@ test("real proxy discovers, injects only on the last hop and calls as the correc
 	}
 });
 
-test("plugin-managed tunnel checks a successful poll and stops on disconnect", { skip }, async (t) => {
-	const { server } = await fixture(t);
+test("managed tunnel isolates caller headers and stops on disconnect", { skip }, async (t) => {
+	const { server, person, post } = await fixture(t);
+	const origin = "https://chatgpt.com";
+	const discover = { id: 1, jsonrpc: "2.0", method: "server/discover", params: {} };
+	// Pi must keep rejecting cross-origin requests on the ordinary HTTP interface.
+	assert.equal((await post(discover, { origin })).status, 403);
+	const calls = [
+		{ jsonrpc: discover, headers: { Origin: [origin] } },
+		{
+			jsonrpc: { id: 2, jsonrpc: "2.0", method: "tools/call", params: { name: "roam_whoami", arguments: {} } },
+			headers: { Authorization: ["Bearer unrelated"], "Sec-Fetch-Site": ["cross-site"] },
+		},
+	];
+	const replies = new Map<
+		string,
+		{
+			resp_code: number;
+			resp_json: { result: { capabilities?: { tools: unknown }; structuredContent?: { person: string } } };
+		}
+	>();
 	const dir = server.dataDir;
 	const runtimeKey = "test-runtime-key-only-on-loopback";
 	const id = "tunnel_12345678901234567890123456789012";
 	let polls = 0;
 	let wrongAuth = false;
-	const stub = createServer((req, res) => {
+	const stub = createServer(async (req, res) => {
 		if (req.headers.authorization !== `Bearer ${runtimeKey}`) wrongAuth = true;
-		if (req.url?.startsWith(`/v1/tunnels/${id}/poll?`)) polls++;
+		if (req.method === "POST") {
+			let data = "";
+			for await (const chunk of req.setEncoding("utf8")) data += chunk;
+			const reply = JSON.parse(data);
+			replies.set(reply.request_id, reply);
+			res.writeHead(200, { "content-type": "application/json" }).end('{"status":"ok"}');
+			return;
+		}
+		if (req.url?.startsWith(`/v1/tunnels/${id}/poll?`)) {
+			const call = calls[polls++];
+			if (call) {
+				const command = {
+					request_id: String(call.jsonrpc.id),
+					shard_token: "local",
+					channel: "main",
+					command_type: "jsonrpc",
+					created_at: new Date().toISOString(),
+					...call,
+				};
+				res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ commands: [command] }));
+				return;
+			}
+		}
 		req.resume();
 		setTimeout(() => {
 			res.writeHead(204);
@@ -133,7 +172,11 @@ test("plugin-managed tunnel checks a successful poll and stops on disconnect", {
 		return p.health?.state === "online" ? p : undefined;
 	});
 	assert.equal(info.tunnel, id);
-	assert.ok(polls > 0);
+	const found = await waitFor(() => Promise.resolve(replies.get("1")));
+	assert.equal(found.resp_code, 200);
+	assert.ok(found.resp_json.result.capabilities?.tools);
+	const who = await waitFor(() => Promise.resolve(replies.get("2")));
+	assert.equal(who.resp_json.result.structuredContent?.person, person);
 	assert.equal(wrongAuth, false);
 	await control(dir, { action: "untunnel", alias: "reviewer" });
 	await assert.rejects(stat(join(folder, "reviewer.key")));
