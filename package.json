@@ -2,6 +2,14 @@
 	"name": "pi-roam-mcp-server",
 	"version": "0.1.0",
 	"description": "Pi Roam MCP Server lets ChatGPT and other MCP clients act as separate people on your Pi, each with a name and roles of their own.",
+	"license": "MIT",
+	"author": "PurpleMyst",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/PurpleMyst/pi-roam-mcp-server.git"
+	},
+	"homepage": "https://github.com/PurpleMyst/pi-roam-mcp-server#readme",
+	"bugs": "https://github.com/PurpleMyst/pi-roam-mcp-server/issues",
 	"private": true,
 	"type": "module",
 	"keywords": [

@@ -235,4 +235,4 @@ npm test
 
 ## <img src=".github/readme/icon-scale.svg" width="24" align="absmiddle" alt="" id="-license"> License
 
-No project license has been chosen. [Heading icon licenses](.github/readme/LUCIDE-LICENSE.txt).
+[MIT](LICENSE) © 2026 PurpleMyst. [Heading icon licenses](.github/readme/LUCIDE-LICENSE.txt).
