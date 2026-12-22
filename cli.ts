@@ -8,9 +8,10 @@ import { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import { control } from "./control.ts";
 
+const command = import.meta.filename.endsWith(".ts") ? "node cli.ts" : "pi-roam-mcp";
 const help = [
 	"Pi Roam MCP Server — manage client access on a running Pi (local owner only).",
-	"Usage: node cli.ts --dir <Pi data directory> COMMAND [ALIAS] [OPTIONS]",
+	`Usage: ${command} --dir <Pi data directory> COMMAND [ALIAS] [OPTIONS]`,
 	"  status                              Show MCP URL, persona IDs and tunnel health",
 	"  activity                            Recent tool calls by person (no arguments)",
 	'  create reviewer --name "Reviewer"   Create an Editor and private bearer file',

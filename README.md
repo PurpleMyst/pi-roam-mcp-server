@@ -1,5 +1,7 @@
 # Pi Roam MCP Server
 
+<img src=".github/readme/icon.png" width="64" align="right" alt="">
+
 **Join an existing [Pi Roam](https://www.npmjs.com/package/@earendil-works/pi-roam) session from an MCP client.** Each client gets its own Roam identity. You can see who sent each message and choose which workspaces that client can access.
 
 [**Install**](#install) · [Connect](#connect) · [Tools](#tools) · [Session events](docs/events.md) · [Operations](docs/operations.md)
@@ -84,4 +86,4 @@ node cli.ts --help
 
 Review recent calls without storing prompts or output. To replace a credential or retire a client, see [owner commands](docs/operations.md#owner-commands).
 
-[Operations and troubleshooting](docs/operations.md) · [Development and tests](CONTRIBUTING.md) · [Security](SECURITY.md)
+[Operations and troubleshooting](docs/operations.md) · [Development and tests](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)

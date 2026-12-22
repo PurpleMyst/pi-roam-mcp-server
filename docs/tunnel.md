@@ -23,6 +23,16 @@ On Linux, Pi Roam can manage a private outbound tunnel per client. Complete [ins
 
 The plugin manages the outbound poller and its retry loop. Disabling the plugin or shutting down Pi stops the poller. No inbound port or separate service is needed. A successful poll does not prove a specific ChatGPT account can use the tunnel. Verify from the client.
 
+For the optional ChatGPT icon, download the [512 × 512 PNG](../.github/readme/icon.png).
+
+## Check a handoff
+
+Open an existing session in Pi Roam. In ChatGPT, give your dot the session ID and ask:
+
+> Read this session and follow it with `roam.session.updated`. When the agent next goes idle, read the new messages, summarize what changed, then unsubscribe. Don’t write to the session.
+
+Send the agent a short request in Roam. A summary arriving without another prompt tests the whole path. A successful `events/list` or `events/subscribe` alone does not confirm notification delivery. See [session events](events.md) for what crosses the webhook.
+
 ## Rotate or disconnect
 
 Run `tunnel` again with the **same ID** to replace the saved key. Wait for a successful poll before revoking the old key at OpenAI. To switch IDs, disconnect the current tunnel first. Do not attach different clients to one ID.

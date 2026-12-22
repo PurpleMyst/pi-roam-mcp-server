@@ -18,6 +18,16 @@ Install a trusted `tunnel-client` executable and `/usr/bin/setpriv`. Version 0.0
 ROAM_MCP_TEST_CLIENT=/path/to/tunnel-client npm test
 ```
 
+## Preview the npm package
+
+The package is private and is not published to npm. `npm pack` keeps the plugin as TypeScript source for Roam. It compiles only the owner CLI and its local control client because Node does not strip TypeScript inside `node_modules`.
+
+```sh
+npm pack --dry-run
+```
+
+Review the file list before distribution. The tarball should contain the plugin, documentation and compiled `pi-roam-mcp` command, but no test fixtures, CI configuration, local credentials or tunnel executable.
+
 ## Before submitting a change
 
 - Test the public MCP call or owner command, including an access-denied case where appropriate. Do not point tests at a personal Pi.

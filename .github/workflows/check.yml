@@ -22,3 +22,10 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run check
       - run: npm test
+      - name: Check the packaged plugin and CLI
+        run: |
+          sandbox=$(mktemp -d)
+          npm pack --silent --pack-destination "$sandbox"
+          npm install --prefix "$sandbox" --offline --ignore-scripts --legacy-peer-deps "$sandbox"/*.tgz
+          "$sandbox/node_modules/.bin/pi-roam-mcp" --help
+          node_modules/.bin/pi-roam plugin check "$sandbox/node_modules/pi-roam-mcp-server"
