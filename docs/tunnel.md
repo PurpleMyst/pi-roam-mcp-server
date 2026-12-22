@@ -1,6 +1,6 @@
 # ChatGPT over an OpenAI tunnel
 
-On Linux, Pi Roam can manage a private outbound tunnel per client. Complete [the quick start through step 2](../README.md#-quick-start) first. The examples use the local alias `dot` for **ChatGPT Dot** and the same `ROAM_MCP_DIR`. Availability of custom MCP servers and MCP Events depends on the client and workspace.
+On Linux, Pi Roam can manage a private outbound tunnel per client. Complete [the quick start through step 2](../README.md#-quick-start) first. Keep that terminal open or [set the data folder again](operations.md#new-terminal). These steps use `dot` for **ChatGPT Dot**. Your ChatGPT workspace must allow custom MCP servers.
 
 1. Install a trusted Linux `tunnel-client` executable into the private directory below. Version 0.0.23 was tested. Skip this if the executable is already installed. Linux `/usr/bin/setpriv` is required. Do not install an executable from an unverified source.
 
@@ -27,11 +27,17 @@ For the optional ChatGPT icon, download the [512 × 512 PNG](../.github/readme/i
 
 ## Check a handoff
 
-Open an existing session in Pi Roam. In ChatGPT, give ChatGPT Dot the session ID and ask:
+Pick a session on your Pi. In ChatGPT, give Dot its title or ID and ask:
 
-> Read this session and follow it with `roam.session.updated`. When the agent next goes idle, read the new messages, summarize what changed, then unsubscribe. Don’t write to the session.
+```text
+Follow this session until the
+agent finishes its next task.
+Summarize what changed here
+in ChatGPT, then stop following.
+Don’t post in the session.
+```
 
-Send the agent a short request in Roam. A summary arriving without another prompt tests the whole path. A successful `events/list` or `events/subscribe` alone does not confirm notification delivery. See [session events](events.md) for what crosses the webhook.
+Once Dot confirms, give the agent a short task in Pi Roam. You should get a summary in ChatGPT without having to ask again. Automatic updates require [MCP Events](events.md).
 
 ## Rotate or disconnect
 

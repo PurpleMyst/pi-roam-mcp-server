@@ -35,7 +35,18 @@ Example `roam_read` arguments:
 
 The first page is the newest, in chronological order. Save `cursor` for changes. For earlier history, pass `older` as the cursor. Keep the same session and conversation; follow `more` when reading forward. Limits count native entries, so a page can have no visible messages. Private reasoning and raw tool traces are omitted.
 
-Example `roam_send` arguments:
+To post the reply in the [README example](../README.md#-examples) without starting an agent turn, call `roam_send` with these arguments:
+
+```json
+{
+  "session": "SESSION_ID",
+  "mode": "chat",
+  "text": "I’ll test it.",
+  "request_id": "note-01"
+}
+```
+
+To steer the main agent instead, send:
 
 ```json
 {
