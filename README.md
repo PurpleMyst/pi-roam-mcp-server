@@ -3,59 +3,98 @@
 **Add an MCP client to your Pi as a person.**
 
 <div align="center">
-  <img src=".github/readme/logo.svg" width="96" alt="Pi Roam MCP Server logo: a terminal prompt inside a speech bubble">
+  <img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/logo.svg" width="96" alt="Pi Roam MCP Server logo: a terminal prompt inside a speech bubble">
   <br>
-  <img src=".github/readme/badges.svg" width="400" alt="Pi Roam 1.11 · Node.js 26.15.1+ · MCP over HTTP · Signed events">
+  <img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/badges.svg" width="400" alt="Pi Roam 1.11 · Node.js 26.15.1+ · MCP over HTTP · Signed events">
 
 [**Install**](#-install) · [Start](#-quick-start) · [Try](#-examples) · [Roles](#-how-it-works) · [Help](#-troubleshooting)
 
-<img src=".github/readme/session.svg" width="760" alt="You ask Dot to reply to Sam. In the Android review session, “I’ll test it.” appears under ChatGPT Dot’s name.">
+<img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/session.svg" width="760" alt="You ask Dot to reply to Sam. In the Android review session, “I’ll test it.” appears under ChatGPT Dot’s name.">
 
 </div>
 
 **ChatGPT Dot** participates in your sessions under its own name, just like anyone else.
 
-## <img src=".github/readme/icon-package.svg" width="24" align="absmiddle" alt="" id="-install"> Install
+## <img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/icon-package.svg" width="24" align="absmiddle" alt="" id="-install"> Install
 
 ```sh
-pi-roam plugin install .
+pi-roam plugin install \
+  npm:pi-roam-mcp-server
 ```
 
-Run this from the cloned repository on the machine hosting your **default Pi**. Confirm the install and keep the terminal open. [Pi Roam](https://www.npmjs.com/package/@earendil-works/pi-roam) links to this folder, so leave it in place.
+Run this on the machine hosting your **default Pi** while [Pi Roam](https://www.npmjs.com/package/@earendil-works/pi-roam) is running. Confirm the [npm package](https://www.npmjs.com/package/pi-roam-mcp-server) and keep the terminal open. No clone or global install needed.
 
 <details>
 <summary><b>Using a named Pi or a custom data directory?</b></summary>
 
 <br>
 
-Follow [Choose your Pi](docs/operations.md#choose-your-pi) instead of the default install above. Once you’ve added Dot, return to **step 2** below.
+Follow [Choose your Pi](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/operations.md#choose-your-pi) instead of the default install above. Once you’ve added Dot, return to **step 2** below.
 
 </details>
 
-## <img src=".github/readme/icon-rocket.svg" width="24" align="absmiddle" alt="" id="-quick-start"> Quick start
+<details>
+<summary><b>Seeing “npm isn't available to this Pi”?</b></summary>
+
+<br>
+
+Some Pi Roam installations can’t call npm even when your terminal can. If `npm --version` works, run this instead for your default Pi:
+
+```sh
+pkg=pi-roam-mcp-server
+dir="$HOME/.local/share/$pkg"
+npm install --prefix "$dir" \
+  "$pkg" &&
+pi-roam plugin install \
+  "$dir/node_modules/$pkg"
+```
+
+Pi Roam links to this folder. Leave it in place and continue to **Quick start**.
+
+</details>
+
+<details>
+<summary><b>Installing from a checkout instead?</b></summary>
+
+<br>
+
+From the cloned repository, run:
+
+```sh
+pi-roam plugin install .
+```
+
+Pi Roam links to this folder, so leave it in place. Run the examples below from that folder using `node cli.ts` instead of `npx pi-roam-mcp-server`. Install only one copy of the plugin.
+
+</details>
+
+## <img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/icon-rocket.svg" width="24" align="absmiddle" alt="" id="-quick-start"> Quick start
 
 > [!WARNING]
-> **Only connect an app you trust to run commands on your machine.** Dot starts as **Editor** at **Global**. With **Use** on a machine, Dot can reach files outside a project, including credentials. [Security model →](SECURITY.md)
+> **Only connect an app you trust to run commands on your machine.** Dot starts as **Editor** at **Global**. With **Use** on a machine, Dot can reach files outside a project, including credentials. [Security model →](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/SECURITY.md)
 
-1. **Add Dot to your Pi.** Paste this into the same terminal. It finds the data folder for you. The name people see is **ChatGPT Dot**; `dot` is the shortcut you use in the terminal.
+1. **Add Dot to your Pi.** Paste this into the same terminal. It finds your Pi’s data folder. The first time, `npx` may ask to download the setup command. Confirm the package name is `pi-roam-mcp-server`.
 
    ```sh
    export ROAM_MCP_DIR="$(
      pi-roam paths |
      sed -nE 's/^data +//p'
    )"
-   node cli.ts create dot \
+   npx pi-roam-mcp-server \
+     create dot \
      --name "ChatGPT Dot"
    ```
 
-   Already added Dot? [Set the folder for this terminal](docs/operations.md#new-terminal) without creating another person.
+   People on your Pi see **ChatGPT Dot**. In the terminal, `dot` is the shortcut for that person.
+
+   Already added Dot? [Set the folder for this terminal](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/operations.md#new-terminal) without creating another person.
 
 2. **Check what Dot can access.** In Pi Roam, open **This Pi → All people → ChatGPT Dot**. To change Dot’s role in a project or session, open **Share** there and select **ChatGPT Dot**.
 
 3. **Connect your app.** Choose one:
 
-   - **ChatGPT:** Follow the [OpenAI tunnel guide](docs/tunnel.md) to add **Pi Roam MCP Server** in ChatGPT. You won’t need to open a port on your machine.
-   - **A local MCP client:** Follow [Local connection settings](docs/operations.md#local-client) using the address and file path from step 1. Never paste credentials into chat.
+   - **ChatGPT:** Follow the [OpenAI tunnel guide](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/tunnel.md) to add **Pi Roam MCP Server** in ChatGPT. You won’t need to open a port on your machine.
+   - **A local MCP client:** Follow [Local connection settings](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/operations.md#local-client) using the address and file path from step 1. Never paste credentials into chat.
 
 4. **Ask Dot to check the connection.** In ChatGPT or your chosen app, ask:
 
@@ -68,7 +107,7 @@ Follow [Choose your Pi](docs/operations.md#choose-your-pi) instead of the defaul
 
    Dot should answer as **ChatGPT Dot** and list the projects it can access. An empty list is fine if you haven’t shared any projects.
 
-## <img src=".github/readme/icon-messages-square.svg" width="24" align="absmiddle" alt="" id="-examples"> Examples
+## <img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/icon-messages-square.svg" width="24" align="absmiddle" alt="" id="-examples"> Examples
 
 Suppose you started a session called **Android review** on your Pi. Here’s what you can ask Dot while you’re away from your desk.
 
@@ -111,38 +150,24 @@ which tests failed, then
 stop following the session.
 ```
 
-Automatic updates require an app that supports [MCP Events](docs/events.md). Otherwise, ask Dot to check back when you want an update.
+Automatic updates require an app that supports [MCP Events](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/events.md). Otherwise, ask Dot to check back when you want an update.
 
-## <img src=".github/readme/icon-workflow.svg" width="24" align="absmiddle" alt="" id="-how-it-works"> How it works
+## <img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/icon-workflow.svg" width="24" align="absmiddle" alt="" id="-how-it-works"> How it works
 
 Pi Roam’s built-in MCP client lets your agents use tools from other apps. With **Pi Roam MCP Server**, you give an app like ChatGPT its own name and roles on your Pi.
 
-```mermaid
----
-config:
-  look: classic
-  flowchart:
-    rankSpacing: 28
-    nodeSpacing: 28
----
-flowchart TB
-    classDef place fill:#0d94881a,stroke:#0d9488,stroke-width:1.5px
-    C["ChatGPT"]:::place --> S["Pi Roam MCP Server"]:::place
-    S --> D(["ChatGPT Dot"]):::place
-    D --> A["Android project<br/>Editor"]:::place
-    D --> W["Website project<br/>Viewer"]:::place
-```
+<img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/access.svg" width="760" alt="ChatGPT connects through Pi Roam MCP Server as ChatGPT Dot, an Editor in Android and a Viewer in Website.">
 
 - **Your Pi** is your installation of Pi Roam. You install this community plugin once and add a separate person for each app you connect.
 - **A project** in Coding is a workspace. For example, give Dot **Editor** in Android so it can work there, and **Viewer** in Website so it can read along. Sessions inherit those roles unless you change them or make a session **Private**.
 - **A session** has a main agent and may have subagents, each with a conversation. Dot joins the main conversation as a person, just like you.
 
-## <img src=".github/readme/icon-settings-2.svg" width="24" align="absmiddle" alt="" id="-manage-access"> Manage access
+## <img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/icon-settings-2.svg" width="24" align="absmiddle" alt="" id="-manage-access"> Manage access
 
-Run these commands from the same folder and terminal you used for setup. [Opened a new terminal?](docs/operations.md#new-terminal)
+Use the same terminal you used for setup. [Opened a new terminal?](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/operations.md#new-terminal)
 
 ```sh
-node cli.ts status
+npx pi-roam-mcp-server status
 ```
 
 | What to check | What to look for |
@@ -157,16 +182,16 @@ node cli.ts status
 <br>
 
 ```sh
-node cli.ts activity
+npx pi-roam-mcp-server activity
 ```
 
 You’ll see who used which tool and when. The log doesn’t include prompts, file contents or replies.
 
 </details>
 
-[Replace a credential](docs/operations.md#replace-a-credential) · [Disconnect Dot](docs/operations.md#disable-or-remove) · [Security](SECURITY.md)
+[Replace a credential](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/operations.md#replace-a-credential) · [Disconnect Dot](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/operations.md#disable-or-remove) · [Security](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/SECURITY.md)
 
-## <img src=".github/readme/icon-life-buoy.svg" width="24" align="absmiddle" alt="" id="-troubleshooting"> Troubleshooting
+## <img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/icon-life-buoy.svg" width="24" align="absmiddle" alt="" id="-troubleshooting"> Troubleshooting
 
 <details>
 <summary><b>The terminal can’t find my Pi</b></summary>
@@ -178,7 +203,7 @@ pi-roam status
 pi-roam plugin list
 ```
 
-Check that your Pi is running and `purplemyst.mcp` is active. If you opened a new terminal, [set the data folder again](docs/operations.md#new-terminal). You don’t need to recreate Dot.
+Check that your Pi is running and `purplemyst.mcp` is active. If you opened a new terminal, [set the data folder again](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/operations.md#new-terminal). You don’t need to recreate Dot.
 
 </details>
 
@@ -188,7 +213,7 @@ Check that your Pi is running and `purplemyst.mcp` is active. If you opened a ne
 <br>
 
 ```sh
-node cli.ts status
+npx pi-roam-mcp-server status
 ```
 
 If `dot` is enabled, continue from step 2 of the [quick start](#-quick-start). If you permanently revoked it, choose a new alias for your next connection.
@@ -201,10 +226,10 @@ If `dot` is enabled, continue from step 2 of the [quick start](#-quick-start). I
 <br>
 
 ```sh
-node cli.ts status
+npx pi-roam-mcp-server status
 ```
 
-If the tunnel is `online`, make sure your ChatGPT account or workspace has access to it. Otherwise, [check the tunnel settings](docs/tunnel.md#if-the-connection-fails).
+If the tunnel is `online`, make sure your ChatGPT account or workspace has access to it. Otherwise, [check the tunnel settings](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/tunnel.md#if-the-connection-fails).
 
 </details>
 
@@ -217,13 +242,13 @@ Open **Share** on the session. A **Private** session can block access inherited 
 
 </details>
 
-## <img src=".github/readme/icon-book-open.svg" width="24" align="absmiddle" alt="" id="-guides"> Guides
+## <img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/icon-book-open.svg" width="24" align="absmiddle" alt="" id="-guides"> Guides
 
-[Connect ChatGPT](docs/tunnel.md) · [Use another client](docs/operations.md#local-client) · [Manage connections](docs/operations.md)
+[Connect ChatGPT](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/tunnel.md) · [Use another client](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/operations.md#local-client) · [Manage connections](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/operations.md)
 
-Building your own client? See the [tool reference](docs/tools.md) and [session events](docs/events.md).
+Building your own client? See the [tool reference](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/tools.md) and [session events](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/events.md).
 
-## <img src=".github/readme/icon-users-round.svg" width="24" align="absmiddle" alt="" id="-contributing"> Contributing
+## <img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/icon-users-round.svg" width="24" align="absmiddle" alt="" id="-contributing"> Contributing
 
 ```sh
 npm ci --ignore-scripts
@@ -231,8 +256,8 @@ npm run check
 npm test
 ```
 
-[Development and tests](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+[Development and tests](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/CONTRIBUTING.md) · [Changelog](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/CHANGELOG.md)
 
-## <img src=".github/readme/icon-scale.svg" width="24" align="absmiddle" alt="" id="-license"> License
+## <img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/icon-scale.svg" width="24" align="absmiddle" alt="" id="-license"> License
 
-[MIT](LICENSE) © 2026 PurpleMyst. [Heading icon licenses](.github/readme/LUCIDE-LICENSE.txt).
+[MIT](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/LICENSE) © 2026 PurpleMyst. [Heading icon licenses](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/.github/readme/LUCIDE-LICENSE.txt).

@@ -2,16 +2,17 @@
 
 Use a trusted terminal on the machine running your Pi to add a person, change credentials or disconnect an app. These are owner commands, not MCP tools.
 
-The examples use `node cli.ts` from the repository. If you installed the [local npm package](../CONTRIBUTING.md#preview-the-npm-package), use `pi-roam-mcp-server` in its place.
+The examples use `npx pi-roam-mcp-server` to run the owner commands without a global install. If you linked a checkout instead, stay in that folder and use `node cli.ts` in place of `npx pi-roam-mcp-server`.
 
 ## Choose your Pi
 
-Open this repository in a terminal on the machine running your Pi. Use the same account that runs Pi Roam. Pick **one** of the following blocks. Confirm the install and keep the repository in place.
+Sign in to the machine as the person who runs Pi Roam. With your Pi running, choose **one** block below and confirm the install. If you already have this plugin, skip to [New terminal](#new-terminal).
 
 **Default Pi**
 
 ```sh
-pi-roam plugin install . &&
+pi-roam plugin install \
+  npm:pi-roam-mcp-server &&
 export ROAM_MCP_DIR="$(
   pi-roam paths |
   sed -nE 's/^data +//p'
@@ -21,7 +22,8 @@ export ROAM_MCP_DIR="$(
 **Named Pi** (replace `work` with your Pi’s name in both commands)
 
 ```sh
-pi-roam plugin install . \
+pi-roam plugin install \
+  npm:pi-roam-mcp-server \
   --pi work &&
 export ROAM_MCP_DIR="$(
   pi-roam paths --pi work |
@@ -33,7 +35,8 @@ export ROAM_MCP_DIR="$(
 
 ```sh
 export ROAM_MCP_DIR="/path/to/pi"
-pi-roam plugin install . \
+pi-roam plugin install \
+  npm:pi-roam-mcp-server \
   --dir "$ROAM_MCP_DIR"
 ```
 
@@ -42,7 +45,8 @@ pi-roam plugin install . \
 Only connect an app you trust with shell access. The next command adds a person with **Editor** at **Global**. If Dot is already set up, skip it.
 
 ```sh
-node cli.ts create dot \
+npx pi-roam-mcp-server \
+  create dot \
   --name "ChatGPT Dot"
 ```
 
@@ -50,14 +54,14 @@ Return to [step 2 of the quick start](../README.md#-quick-start) to check Dot’
 
 ## New terminal
 
-Dot stays connected when you close your terminal. In a new terminal, open the repository folder and tell the commands which Pi to use. For your **default Pi**:
+Dot stays connected when you close your terminal. In a new terminal, tell the commands which Pi to use. For your **default Pi**:
 
 ```sh
 export ROAM_MCP_DIR="$(
   pi-roam paths |
   sed -nE 's/^data +//p'
 )"
-node cli.ts status
+npx pi-roam-mcp-server status
 ```
 
 For a **named Pi**, replace `work` with its name:
@@ -67,13 +71,13 @@ export ROAM_MCP_DIR="$(
   pi-roam paths --pi work |
   sed -nE 's/^data +//p'
 )"
-node cli.ts status
+npx pi-roam-mcp-server status
 ```
 
 If you started Pi Roam with **`--dir`**, set `ROAM_MCP_DIR` to that directory. For a single command you can also pass `--dir` directly:
 
 ```sh
-node cli.ts status \
+npx pi-roam-mcp-server status \
   --dir "/path/to/pi"
 ```
 
@@ -84,7 +88,7 @@ The commands above use `sed` to read the **data** row of `pi-roam paths`. If you
 Use these settings for an MCP client on the same machine. For ChatGPT, [connect through an OpenAI tunnel](tunnel.md) instead.
 
 ```sh
-node cli.ts status
+npx pi-roam-mcp-server status
 ```
 
 1. In your app, add a Streamable HTTP server named **Pi Roam MCP Server**.
@@ -98,9 +102,9 @@ Go back to [step 4](../README.md#-quick-start) and check the connection from you
 Choose a different alias for each app. The alias `dot` identifies the same person even if you change the display name or rotate the credential. Restarting your Pi won’t reset the roles you’ve assigned.
 
 ```sh
-node cli.ts status
-node cli.ts activity
-node cli.ts --help
+npx pi-roam-mcp-server status
+npx pi-roam-mcp-server activity
+npx pi-roam-mcp-server --help
 ```
 
 `status` shows the address, person IDs, credential file paths and tunnel health without printing secrets. `activity` shows recent calls by person, without prompts or output. A successful call doesn’t mean the agent has finished. Add `--json` for scripts.
@@ -110,25 +114,53 @@ node cli.ts --help
 To invalidate the previous local credential and issue a new one for the same person:
 
 ```sh
-node cli.ts rotate dot
+npx pi-roam-mcp-server rotate dot
 ```
 
 Update any directly connected app with the new header. A managed tunnel restarts automatically. This doesn’t replace the webhook signing secret or [OpenAI tunnel key](tunnel.md#rotate-or-disconnect).
+
+## Update the plugin
+
+For the default Pi, update the plugin you installed from npm:
+
+```sh
+pi-roam plugin update \
+  npm:pi-roam-mcp-server
+```
+
+For a named Pi or custom directory, add `--pi NAME` or `--dir PATH`. Updating keeps your people and credentials. If you linked a folder instead, update that checkout or npm installation and run `pi-roam apply` for the same Pi.
 
 ## Disable or remove
 
 To retire a client permanently, revoke it before removing the plugin. Revocation disables the alias, stops its poller and removes local credentials. Existing calls may already have run. The native person, roles, history and any provider-side key remain.
 
 ```sh
-node cli.ts revoke dot --yes
+npx pi-roam-mcp-server revoke dot --yes
 ```
 
-To pause the plugin for everyone on the default Pi, or remove the folder source:
+To pause the plugin for everyone on the default Pi:
 
 ```sh
 pi-roam plugin off purplemyst.mcp
-pi-roam plugin remove "$PWD"
 ```
+
+To remove the npm installation instead:
+
+```sh
+pi-roam plugin remove \
+  npm:pi-roam-mcp-server
+```
+
+If Pi Roam couldn’t call npm and you used the fallback in the README, remove the folder link instead:
+
+```sh
+pkg=pi-roam-mcp-server
+dir="$HOME/.local/share/$pkg"
+pi-roam plugin remove \
+  "$dir/node_modules/$pkg"
+```
+
+For a linked checkout, run `pi-roam plugin remove "$PWD"` in that folder instead.
 
 Use the corresponding `--pi NAME` or `--dir PATH` if needed. Turning the plugin back on restores saved configuration; even removal leaves data on disk. Keep the private `roam-mcp/` directory under the Pi data directory protected. Never commit it, share a copy or run two Pis from the same credentials.
 
@@ -151,6 +183,6 @@ Use the local URL and the current header file for the right alias. An ordinary R
 <details>
 <summary><b>Enrollment was interrupted</b></summary>
 
-Check `node cli.ts status` and **This Pi → All people** before creating another alias. Display names do not identify a person uniquely. If a bearer file was lost, rotate it instead of creating another person.
+Check `npx pi-roam-mcp-server status` and **This Pi → All people** before creating another alias. Display names do not identify a person uniquely. If a bearer file was lost, rotate it instead of creating another person.
 
 </details>

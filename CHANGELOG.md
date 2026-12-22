@@ -2,7 +2,7 @@
 
 ## [0.1.0]
 
-Initial preview for Pi Roam 1.11. Install from a checkout.
+First npm release for Pi Roam 1.11. Install with `pi-roam plugin install npm:pi-roam-mcp-server`.
 
 - Give each MCP client a distinct Roam person, with independent credentials and native workspace permissions.
 - Join existing sessions, read changes, steer an agent, answer eligible Questions, and review files or run commands in the working folder.

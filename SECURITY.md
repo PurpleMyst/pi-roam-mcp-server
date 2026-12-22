@@ -15,8 +15,8 @@
 Revoke the affected alias from a trusted local terminal. Stop the tunnel and revoke its provider key if applicable. Rotate other reachable credentials and inspect the host if shell access may have been used. Review Roam People, roles and history; the local activity log is not tamper-proof.
 
 ```sh
-node cli.ts revoke dot --yes
-node cli.ts activity
+npx pi-roam-mcp-server revoke dot --yes
+npx pi-roam-mcp-server activity
 ```
 
 ## Report a vulnerability

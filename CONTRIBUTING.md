@@ -20,7 +20,7 @@ ROAM_MCP_TEST_CLIENT=/path/to/tunnel-client npm test
 
 ## Preview the npm package
 
-The package is private and is not published to npm. `npm pack` keeps the plugin as TypeScript source for Roam. It compiles only the owner CLI and its local control client because Node does not strip TypeScript inside `node_modules`.
+`npm pack` keeps the plugin as TypeScript source for Roam. It compiles only the owner CLI and its local control client because Node does not strip TypeScript inside `node_modules`. The host supplies the Pi Roam API. The peer is optional for npm so running the owner command via `npx` doesn’t download a second copy of Pi Roam.
 
 ```sh
 npm pack --dry-run

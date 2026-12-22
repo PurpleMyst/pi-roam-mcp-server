@@ -13,8 +13,9 @@ On Linux, Pi Roam can manage a private outbound tunnel per client. Complete [the
 3. In a private terminal, replace `tunnel_...` with the ID. Paste the runtime key at the hidden prompt. For automation, pass `--key-file PATH` pointing to a 0600 file instead.
 
    ```sh
-   node cli.ts tunnel dot --id tunnel_...
-   node cli.ts status
+   npx pi-roam-mcp-server \
+     tunnel dot --id tunnel_...
+   npx pi-roam-mcp-server status
    ```
 
 4. Wait for `online` and a recent poll timestamp. This can take a full poll interval. If it stays unready, check the ID, organization, network, key permissions, and client version. `starting` alone does not establish a working tunnel.
@@ -44,7 +45,7 @@ Once Dot confirms, give the agent a short task in Pi Roam. You should get a summ
 Run `tunnel` again with the **same ID** to replace the saved key. Wait for a successful poll before revoking the old key at OpenAI. To switch IDs, disconnect the current tunnel first. Do not attach different clients to one ID.
 
 ```sh
-node cli.ts untunnel dot
+npx pi-roam-mcp-server untunnel dot
 ```
 
 This stops the poller and removes its key copy. The local MCP identity and existing outbound webhooks are separate. [Revoke the alias](operations.md#disable-or-remove) to retire the client, and revoke the remote key separately.

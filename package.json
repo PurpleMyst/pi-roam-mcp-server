@@ -10,7 +10,6 @@
 	},
 	"homepage": "https://github.com/PurpleMyst/pi-roam-mcp-server#readme",
 	"bugs": "https://github.com/PurpleMyst/pi-roam-mcp-server/issues",
-	"private": true,
 	"type": "module",
 	"keywords": [
 		"pi-roam",
@@ -34,7 +33,6 @@
 		"CHANGELOG.md",
 		"CONTRIBUTING.md",
 		"SECURITY.md",
-		".github/readme/*.svg",
 		".github/readme/LUCIDE-LICENSE.txt",
 		".github/readme/icon.png"
 	],
@@ -43,6 +41,11 @@
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-roam": "^1.11.0"
+	},
+	"peerDependenciesMeta": {
+		"@earendil-works/pi-roam": {
+			"optional": true
+		}
 	},
 	"devDependencies": {
 		"@earendil-works/pi-roam": "1.11.0",
