@@ -1,6 +1,8 @@
-# Operating the server
+# Operating Pi Roam MCP Server
 
-Run the CLI from the repository as the OS user that runs Pi Roam. It talks to the owner’s local Unix socket. Creating, rotating and revoking identities are not MCP tools.
+Run the CLI as the OS user that runs Pi Roam. It talks to the owner’s local Unix socket. Creating, rotating and revoking identities are not MCP tools.
+
+These examples use `node cli.ts` from the checkout. If you installed the [local npm package](../CONTRIBUTING.md#preview-the-npm-package), substitute `pi-roam-mcp-server` for `node cli.ts`. For example, `pi-roam-mcp-server status` shows the same connection details.
 
 ## Choose your Pi
 

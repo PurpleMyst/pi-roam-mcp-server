@@ -19,7 +19,7 @@ On Linux, Pi Roam can manage a private outbound tunnel per client. Complete [ins
 
 4. Wait for `online` and a recent poll timestamp. This can take a full poll interval. If it stays unready, check the ID, organization, network, key permissions, and client version. `starting` alone does not establish a working tunnel.
 
-5. In [ChatGPT connector settings](https://chatgpt.com/#settings/Connectors), add a custom MCP server with **Tunnel**, the same ID, and **No authentication**. The private tunnel gates access. The plugin receives MCP requests on a private Unix socket and adds the persona’s bearer only on the local request to Pi. Caller credentials and browser headers stay off that request. Never paste either credential into ChatGPT. If the ID is unavailable, check the attachment to your ChatGPT workspace.
+5. In [ChatGPT connector settings](https://chatgpt.com/#settings/Connectors), add a custom MCP server named **Pi Roam MCP Server**. Select **Tunnel**, the same ID, and **No authentication**. The private tunnel gates access. The plugin receives MCP requests on a private Unix socket and adds the persona’s bearer only on the local request to Pi. Caller credentials and browser headers stay off that request. Never paste either credential into ChatGPT. If the ID is unavailable, check the attachment to your ChatGPT workspace.
 
 The plugin manages the outbound poller and its retry loop. Disabling the plugin or shutting down Pi stops the poller. No inbound port or separate service is needed. A successful poll does not prove a specific ChatGPT account can use the tunnel. Verify from the client.
 

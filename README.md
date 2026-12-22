@@ -2,7 +2,7 @@
 
 <img src=".github/readme/icon.png" width="64" align="right" alt="">
 
-**Join an existing [Pi Roam](https://www.npmjs.com/package/@earendil-works/pi-roam) session from an MCP client.** Each client gets its own Roam identity. You can see who sent each message and choose which workspaces that client can access.
+**Join an existing [Pi Roam](https://www.npmjs.com/package/@earendil-works/pi-roam) session from ChatGPT or another MCP client.** Each client gets its own Roam identity. You can see who sent each message and choose which workspaces that client can access.
 
 [**Install**](#install) · [Connect](#connect) · [Tools](#tools) · [Session events](docs/events.md) · [Operations](docs/operations.md)
 
@@ -12,7 +12,7 @@
 
 > “Follow the Android review session I started this morning. When the agent finishes, read the diff and tell me which tests are missing.”
 
-This community plugin runs inside Pi Roam. Use the tools with a Streamable HTTP client. For automatic updates, the client must also support MCP Events webhooks.
+Pi Roam MCP Server is a community plugin that accepts Streamable HTTP connections. For automatic updates, the client must also support MCP Events webhooks.
 
 ## Install
 
@@ -23,6 +23,8 @@ pi-roam plugin install "$PWD"
 ```
 
 This links the folder to the default Pi. Keep the checkout in place. No `npm install` is needed. For a named Pi or a custom data directory, use the [matching install command](docs/operations.md#choose-your-pi) instead.
+
+The examples below run the owner CLI from source as `node cli.ts`. The [local npm package](CONTRIBUTING.md#preview-the-npm-package) provides the same commands as `pi-roam-mcp-server`.
 
 ## Connect
 

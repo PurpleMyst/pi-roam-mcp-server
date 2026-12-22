@@ -1,7 +1,7 @@
 {
 	"name": "pi-roam-mcp-server",
 	"version": "0.1.0",
-	"description": "An MCP server plugin for Pi Roam with per-client identities and signed session events.",
+	"description": "Pi Roam MCP Server lets ChatGPT and other MCP clients join existing sessions with separate identities and signed session updates.",
 	"private": true,
 	"type": "module",
 	"keywords": [
@@ -13,7 +13,7 @@
 		"chatgpt"
 	],
 	"bin": {
-		"pi-roam-mcp": "dist/cli.js"
+		"pi-roam-mcp-server": "dist/cli.js"
 	},
 	"files": [
 		"plugin.json",

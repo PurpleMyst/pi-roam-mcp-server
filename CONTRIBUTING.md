@@ -26,7 +26,7 @@ The package is private and is not published to npm. `npm pack` keeps the plugin 
 npm pack --dry-run
 ```
 
-Review the file list before distribution. The tarball should contain the plugin, documentation and compiled `pi-roam-mcp` command, but no test fixtures, CI configuration, local credentials or tunnel executable.
+Review the file list before distribution. The tarball should contain the plugin, documentation and compiled `pi-roam-mcp-server` command, but no test fixtures, CI configuration, local credentials or tunnel executable.
 
 ## Before submitting a change
 
