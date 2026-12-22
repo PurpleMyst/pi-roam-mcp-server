@@ -29,7 +29,7 @@ export ROAM_MCP_DIR=/absolute/path/to/pi-data
 pi-roam plugin install "$PWD" --dir "$ROAM_MCP_DIR"
 ```
 
-Continue with [client setup](../README.md#connect). The server uses Pi Roam’s own listener. The local MCP route is `POST /x/purplemyst.mcp/mcp`; use the actual port from `node cli.ts status`. Set the HTTP header from the file contents, stripping the final newline. The value starts with `Bearer `, so strip that prefix too if your client accepts a token rather than a full header.
+Continue with [client setup](../README.md#-quick-start). The server uses Pi Roam’s own listener. The local MCP route is `POST /x/purplemyst.mcp/mcp`; use the actual port from `node cli.ts status`. Set the HTTP header from the file contents, stripping the final newline. The value starts with `Bearer `, so strip that prefix too if your client accepts a token rather than a full header.
 
 ## Owner commands
 

@@ -1,6 +1,6 @@
 # ChatGPT over an OpenAI tunnel
 
-On Linux, Pi Roam can manage a private outbound tunnel per client. Complete [installation and enrollment](../README.md#connect) first. The examples below use `reviewer` and `ROAM_MCP_DIR`. Availability of custom MCP servers and MCP Events depends on the client and workspace.
+On Linux, Pi Roam can manage a private outbound tunnel per client. Complete [the quick start through step 2](../README.md#-quick-start) first. The examples below use `reviewer` and `ROAM_MCP_DIR`. Availability of custom MCP servers and MCP Events depends on the client and workspace.
 
 1. Install a trusted Linux `tunnel-client` executable into the private directory below. Version 0.0.23 was tested. Skip this if the executable is already installed. Linux `/usr/bin/setpriv` is required. Do not install an executable from an unverified source.
 

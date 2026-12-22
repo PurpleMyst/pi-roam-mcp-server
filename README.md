@@ -1,91 +1,288 @@
 # Pi Roam MCP Server
 
-<img src=".github/readme/icon.png" width="64" align="right" alt="">
+**Let an MCP client act as a person on your Pi.**
 
-**Join an existing [Pi Roam](https://www.npmjs.com/package/@earendil-works/pi-roam) session from ChatGPT or another MCP client.** Each client gets its own Roam identity. You can see who sent each message and choose which workspaces that client can access.
+<div align="center">
+  <img src=".github/readme/logo.svg" width="96" alt="Pi Roam MCP Server logo: a terminal prompt inside a speech bubble">
+  <br>
+  <img src=".github/readme/badges.svg" width="400" alt="Pi Roam 1.11 · Node.js 26.15.1+ · MCP over HTTP · Signed events">
 
-[**Install**](#install) · [Connect](#connect) · [Tools](#tools) · [Session events](docs/events.md) · [Operations](docs/operations.md)
+[**Install**](#-install) · [Start](#-quick-start) · [Try](#-examples) · [Tools](#-tools) · [Help](#-troubleshooting)
 
-<p align="center">
-  <img src=".github/readme/session.svg" width="760" alt="Reviewer sends a message to an existing Pi Roam session. A signed webhook reports the next change.">
-</p>
+<img src=".github/readme/session.svg" width="760" alt="In the Android review session, Sam asks who can test this. The MCP client uses roam_send in chat mode and “I’ll test it.” appears under Reviewer.">
 
-> “Follow the Android review session I started this morning. When the agent finishes, read the diff and tell me which tests are missing.”
+</div>
 
-Pi Roam MCP Server is a community plugin that accepts Streamable HTTP connections. For automatic updates, the client must also support MCP Events webhooks.
+ChatGPT posts as **Reviewer**. You set its role in **Share**.
 
-## Install
-
-From the cloned repository on your **Pi Roam 1.11** host (Node.js 26.15.1+):
+## <img src=".github/readme/icon-package.svg" width="24" align="absmiddle" alt="" id="-install"> Install
 
 ```sh
-pi-roam plugin install "$PWD"
+pi-roam plugin install .
 ```
 
-This links the folder to the default Pi. Keep the checkout in place. No `npm install` is needed. For a named Pi or a custom data directory, use the [matching install command](docs/operations.md#choose-your-pi) instead.
+As the owner, run this from the cloned repository on the machine running your **default Pi**. Confirm the prompt and keep the folder in place: [Pi Roam](https://www.npmjs.com/package/@earendil-works/pi-roam) links to it directly.
 
-The examples below run the owner CLI from source as `node cli.ts`. The [local npm package](CONTRIBUTING.md#preview-the-npm-package) provides the same commands as `pi-roam-mcp-server`.
+<details>
+<summary><b>Named Pi or custom data directory</b></summary>
 
-## Connect
+<br>
+
+Use **one** of these instead. For a Pi named `work`:
+
+```sh
+pi-roam plugin install . \
+  --pi work
+pi-roam paths --pi work
+```
+
+For a Pi started with `--dir`, use the same directory:
+
+```sh
+export ROAM_MCP_DIR=/data
+pi-roam plugin install . \
+  --dir "$ROAM_MCP_DIR"
+```
+
+Use the matching data directory in the next step. [Choosing your Pi →](docs/operations.md#choose-your-pi)
+
+</details>
+
+## <img src=".github/readme/icon-rocket.svg" width="24" align="absmiddle" alt="" id="-quick-start"> Quick start
 
 > [!WARNING]
-> **Only connect clients you trust with shell access.** Creating a client gives a new person Global Editor access. Machine Use can reach files outside a project, including local credentials. A private session is not an OS sandbox.
+> **Only connect a client you trust with shell access.** The plugin grants **Editor** at **Global** when it creates a person. With **Use** on a machine, the client can reach files outside a project, including credentials. [Security model →](SECURITY.md)
 
-1. For the default Pi, find the **data** directory with `pi-roam paths`. Substitute that path below. Create one identity per client.
+1. As the owner, find your Pi’s **data** directory, not **config**. For the default Pi, run:
 
    ```sh
-   export ROAM_MCP_DIR=/path/to/data
-   node cli.ts create reviewer \
-     --name "Reviewer"
+   pi-roam paths
+   ```
+
+2. Replace `/data` with that path. From the checkout, create a person named **Reviewer** for this client.
+
+   ```sh
+   export ROAM_MCP_DIR=/data
+   node cli.ts create \
+     reviewer --name Reviewer
    node cli.ts status
    ```
 
-2. Choose a connection:
+   In **This Pi → All people**, find **Reviewer**. Check its roles before handing over access.
 
-   - **Local client:** select Streamable HTTP and use the URL from `status`. Load the `Authorization` header from the reported private file. The file already includes `Bearer `. Do not paste it into a conversation.
-   - **ChatGPT:** follow the [private tunnel guide](docs/tunnel.md). The plugin starts the outbound OpenAI tunnel client and injects the header locally.
+3. Connect the client to **Pi Roam MCP Server** using one of these routes:
 
-3. Ask the client for a read-only check:
+   - **Local client:** Choose Streamable HTTP. Use the URL from `status` and set `Authorization` from the private file it lists for Reviewer. The value includes `Bearer `. Never paste it into a chat.
+   - **ChatGPT:** Follow the [OpenAI tunnel guide](docs/tunnel.md). The plugin adds the credential locally.
 
-   > Call `roam_whoami`, then list my three most recently active sessions. Don’t send messages or run commands.
+4. Ask the client for a read-only check:
 
-   You should see **Reviewer** and the sessions that person can access. In Roam, change roles or exclude a workspace just as you would for another person.
+   ```text
+   Call roam_whoami and
+   roam_workspaces. Show your
+   name and role at Global.
+   ```
 
-## Tools
+   Expect **Reviewer** and **Editor** unless you changed the role. Compare the person ID from `roam_whoami` with `status`.
 
-| What you want to do | Start with |
-| --- | --- |
-| Find a session someone else started | `roam_sessions`, `roam_inspect` |
-| Read history or send a follow-up | `roam_read`, `roam_send` |
-| Steer a run or stop it | `roam_send` with `mode: "steer"`, `roam_stop` |
-| Respond to a Question | `roam_inbox`, `roam_request`, `roam_answer` |
-| Inspect files or run a command | `roam_files`, `roam_read_file`, `roam_exec` |
-| Work on a project or shared document | `roam_create_project`, `roam_edit_document` |
+## <img src=".github/readme/icon-messages-square.svg" width="24" align="absmiddle" alt="" id="-examples"> Examples
 
-For example, call `roam_send` with these arguments to leave a note for the people in a session without starting a new agent turn:
+### Catch up on a session you started
+
+Ask Reviewer about a conversation already on your Pi:
+
+```text
+In the Android review
+session, what did Sam ask?
+Don’t post a reply.
+```
+
+Reviewer finds the session with `roam_sessions` and reads its main conversation with `roam_read`.
+
+### Leave a note for people
+
+To post the reply shown above, call `roam_send` with the session ID returned by `roam_sessions`:
 
 ```json
 {
   "session": "SESSION_ID",
   "mode": "chat",
-  "text": "I’ll check the tests.",
-  "request_id": "review-note-01"
+  "text": "I’ll test it.",
+  "request_id": "note-01"
 }
 ```
 
-Use a fresh request ID for each message. Reuse it only to retry the same send. A receipt means Roam accepted the message, not that the agent finished. [All tools and examples →](docs/tools.md)
+`chat` posts as Reviewer without starting an agent turn. The agent can see the note later. Use a fresh `request_id` for each message and reuse it only to retry the same send.
 
-### Follow a session
+<details>
+<summary><b>Send work to the main agent instead</b></summary>
 
-Subscribe to `roam.session.updated` for one readable session. The webhook carries metadata, not transcript text. On each notification, call `roam_read` with your last cursor. Clients without push can use the same cursor to check for changes. [Delivery and renewal →](docs/events.md)
+<br>
 
-## Manage access
+Use `queue` to follow a busy run or `steer` to intervene at the next step. For example:
+
+```json
+{
+  "session": "SESSION_ID",
+  "mode": "steer",
+  "text": "Run tests first.",
+  "request_id": "steer-01"
+}
+```
+
+A receipt means your Pi accepted the message. Read the conversation for the agent’s answer.
+
+</details>
+
+### Follow the main conversation
+
+If the client supports [MCP Events](docs/events.md), ask it to follow one session:
+
+```text
+Follow Android review. When
+the agent goes idle, read
+its answer, summarize the
+test results and unsubscribe.
+```
+
+A signed `roam.session.updated` webhook tells the client what changed without sending transcript text. It reads new entries with `roam_read` and its saved cursor. Clients without webhooks can poll with the same cursor.
+
+## <img src=".github/readme/icon-book-open.svg" width="24" align="absmiddle" alt="" id="-tools"> Tools
+
+Use `tools/list` for the current input schemas.
+
+| Task | Start with |
+| --- | --- |
+| Check roles | `roam_workspaces` |
+| Search | `roam_sessions`, `roam_inspect` |
+| Read or reply | `roam_read`, `roam_send` |
+| Stop the agent | `roam_stop` |
+| Inbox | `roam_inbox`, `roam_answer` |
+| List files | `roam_files`, `roam_read_file` |
+| Run code | `roam_exec` |
+| Find a thing | `roam_things` |
+
+[All tools and examples](docs/tools.md) · [Event delivery and renewal](docs/events.md#delivery-and-renewal)
+
+## <img src=".github/readme/icon-settings-2.svg" width="24" align="absmiddle" alt="" id="-configuration"> Configuration
+
+The owner CLI talks to your Pi over a local socket. Use `node cli.ts` from the checkout or `pi-roam-mcp-server` from a [locally built package](CONTRIBUTING.md#preview-the-npm-package).
+
+```sh
+node cli.ts status --json \
+  --dir /path/to/data
+```
+
+| Setting | Effect |
+| --- | --- |
+| `ROAM_MCP_DIR` | Supplies the Pi data directory for this shell. |
+| `--dir` | Overrides the directory for one call. |
+| `--json` | Prints JSON and disables prompts. |
+
+<details>
+<summary><b>Review access, rotate a credential or retire a client</b></summary>
+
+<br>
+
+See recent calls by person without recording prompts or tool output:
 
 ```sh
 node cli.ts activity
-node cli.ts --help
 ```
 
-Review recent calls without storing prompts or output. To replace a credential or retire a client, see [owner commands](docs/operations.md#owner-commands).
+Replace Reviewer’s credential without changing the person or their roles. Update any direct client with the new header:
 
-[Operations and troubleshooting](docs/operations.md) · [Development and tests](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
+```sh
+node cli.ts rotate reviewer
+```
+
+To retire the client permanently, revoke the alias. This preserves the person and their history. [Removal and tunnel keys →](docs/operations.md#disable-or-remove)
+
+```sh
+node cli.ts revoke reviewer \
+  --yes
+```
+
+</details>
+
+## <img src=".github/readme/icon-workflow.svg" width="24" align="absmiddle" alt="" id="-how-it-works"> How it works
+
+Pi Roam’s built-in MCP client lets agents use tools on other servers. **Pi Roam MCP Server** is a community plugin that lets an external client use tools on your Pi.
+
+```mermaid
+---
+config:
+  look: classic
+  flowchart:
+    rankSpacing: 28
+    nodeSpacing: 28
+---
+flowchart TB
+    classDef place fill:#0d94881a,stroke:#0d9488,stroke-width:1.5px
+    C["ChatGPT"]:::place --> S["Pi Roam MCP Server"]:::place
+    S --> R(["Reviewer"]):::place
+    R --> A["Android project<br/>Editor"]:::place
+    R --> W["Website project<br/>Viewer"]:::place
+```
+
+- **One Pi.** Your Pi is your installation of Pi Roam. Install the plugin once, then create a person for each client.
+- **Different roles.** In Coding, each project is a workspace. Reviewer can be an Editor in Android and a Viewer in Website. Sessions inherit the project’s roles unless you override them or make a session **Private**.
+- **Inside a session.** The main agent and any subagents each have their own conversation. Reviewer takes part in the main conversation as a person, not as another agent.
+
+## <img src=".github/readme/icon-life-buoy.svg" width="24" align="absmiddle" alt="" id="-troubleshooting"> Troubleshooting
+
+<details>
+<summary><b>The owner CLI can’t reach my Pi</b></summary>
+
+<br>
+
+```sh
+pi-roam status
+pi-roam plugin list
+pi-roam paths
+```
+
+Check that your Pi is running and `purplemyst.mcp` is active. Set `ROAM_MCP_DIR` to the **data** directory for that same Pi. [Named Pi and custom paths →](docs/operations.md#choose-your-pi)
+
+</details>
+
+<details>
+<summary><b>My client gets HTTP 401</b></summary>
+
+<br>
+
+```sh
+node cli.ts status
+```
+
+Look for an enabled `reviewer` entry. Use its URL and current header file, not your browser sign-in. If the client accepts a token only, omit the `Bearer ` prefix. [ChatGPT tunnel checks →](docs/tunnel.md#if-the-connection-fails)
+
+</details>
+
+<details>
+<summary><b>Reviewer can’t find my session</b></summary>
+
+<br>
+
+```text
+Call roam_whoami, then list
+sessions with roam_sessions.
+```
+
+Check that the client is Reviewer. Open **Share** on the session to see its role. A **Private** session can block a role inherited from the project. Give Reviewer **Viewer** there if it only needs to read.
+
+</details>
+
+## <img src=".github/readme/icon-users-round.svg" width="24" align="absmiddle" alt="" id="-contributing"> Contributing
+
+```sh
+npm ci --ignore-scripts
+npm run check
+npm test
+```
+
+[Development and tests](CONTRIBUTING.md) · [Operations](docs/operations.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
+
+## <img src=".github/readme/icon-scale.svg" width="24" align="absmiddle" alt="" id="-license"> License
+
+No project license has been chosen. [Heading icon licenses](.github/readme/LUCIDE-LICENSE.txt).
