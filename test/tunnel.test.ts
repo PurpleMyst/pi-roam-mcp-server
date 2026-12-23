@@ -73,8 +73,8 @@ test("real proxy discovers, injects only on the last hop and calls as the correc
 	const client = new McpClient({ name: "roam-test", version: "1", protocol: STATELESS_PROTOCOL_VERSION });
 	try {
 		await client.connect(new StreamableHttpTransport({ url: proxy }));
-		assert.ok((await client.listTools()).some((t) => t.name === "roam_read"));
-		assert.deepEqual((await client.callTool("roam_whoami", {})).structuredContent, { person, name: "Reviewer" });
+		assert.ok((await client.listTools()).some((t) => t.name === "roam.conversation.read"));
+		assert.deepEqual((await client.callTool("roam.person.self", {})).structuredContent, { person, name: "Reviewer" });
 		const listing = await client.request<{ events: { name: string }[] }>("events/list", {});
 		assert.equal(listing.events[0].name, "roam.session.updated");
 	} finally {
@@ -91,7 +91,7 @@ test("managed tunnel isolates caller headers and stops on disconnect", { skip },
 	const calls = [
 		{ jsonrpc: discover, headers: { Origin: [origin] } },
 		{
-			jsonrpc: { id: 2, jsonrpc: "2.0", method: "tools/call", params: { name: "roam_whoami", arguments: {} } },
+			jsonrpc: { id: 2, jsonrpc: "2.0", method: "tools/call", params: { name: "roam.person.self", arguments: {} } },
 			headers: { Authorization: ["Bearer unrelated"], "Sec-Fetch-Site": ["cross-site"] },
 		},
 	];

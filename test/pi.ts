@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { copyFile, cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { TestContext } from "node:test";
@@ -14,13 +14,14 @@ import { control } from "../control.ts";
 
 export const root = resolve(import.meta.dirname, "..");
 // A plugin may not contain other plugins: stage only the deliverable, not node_modules with Roam's own copies.
-export async function startPi(t: TestContext) {
+export async function startPi(t: TestContext, plugins: string[] = []) {
 	const staged = await mkdtemp(join(tmpdir(), "roam-mcp-"));
 	t.after(() => rm(staged, { recursive: true, force: true }));
 	for (const name of await readdir(root))
 		if (name.endsWith(".ts") || ["plugin.json", "package.json", "README.md"].includes(name))
 			await copyFile(join(root, name), join(staged, name));
-	return testServer({ plugins: [staged, TEST_MODEL_PROVIDER], idleMs: 5000 }, ctx);
+	await cp(join(root, "docs"), join(staged, "docs"), { recursive: true });
+	return testServer({ plugins: [staged, TEST_MODEL_PROVIDER, ...plugins], idleMs: 5000 }, ctx);
 }
 export async function connectTo(server: TestServer, alias: string, name: string) {
 	const info = await control(server.dataDir, { action: "create", alias, name });
@@ -48,8 +49,8 @@ export async function connectTo(server: TestServer, alias: string, name: string)
 	}
 	return { person: info.person as PersonId, authorization, url, post, call, rpc };
 }
-export async function fixture(t: TestContext) {
-	const server = await startPi(t);
+export async function fixture(t: TestContext, plugins: string[] = []) {
+	const server = await startPi(t, plugins);
 	t.after(() => server.close(ctx));
 	const store = await thingsStore(server.host, ctx);
 	return {

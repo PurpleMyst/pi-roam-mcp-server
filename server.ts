@@ -10,7 +10,10 @@ import {
 } from "@earendil-works/pi-roam/v1/server";
 import { collabTools } from "./collab.ts";
 import { decisionTools } from "./decisions.ts";
+import { docsTools } from "./docs.ts";
 import { openEvents } from "./events.ts";
+import { lifecycleTools } from "./lifecycle.ts";
+import { modelTools } from "./models.ts";
 import { Peers } from "./peers.ts";
 import { roamMcp } from "./plugin.ts";
 import { protocol } from "./protocol.ts";
@@ -20,24 +23,26 @@ import { type Call, type Persona, tool } from "./tools.ts";
 import { workshopTools } from "./workshop.ts";
 
 const path = roamMcp.route("mcp");
-const respond = protocol([
-	...workshopTools,
-	...decisionTools,
-	...streamTools,
-	...sessionTools,
-	...collabTools,
-	tool({
-		name: "roam_whoami",
-		description:
-			"Check which Pi Roam person this connection acts as. The person ID is stable across renames and bearer rotations.",
-		readOnly: true,
-		input: obj({}),
-		run: async (_, call) => call.who,
-	}),
-]);
 
 export default defineFacet((host) => {
 	contribute(host, roamMcp.id("bridge"), (self) => {
+		const respond = protocol([
+			...workshopTools,
+			...decisionTools,
+			...docsTools,
+			...streamTools,
+			...sessionTools,
+			...lifecycleTools,
+			...modelTools(self),
+			...collabTools,
+			tool({
+				name: "roam.person.self",
+				description: "Who am I? Get the authenticated person’s stable ID and current name.",
+				readOnly: true,
+				input: obj({}),
+				run: async (_, call) => call.who,
+			}),
+		]);
 		const runtime = self.registry(ServerRuntime);
 		const people = self.get(People, {});
 		const bridge = self.open(

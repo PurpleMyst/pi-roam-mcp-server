@@ -1,10 +1,10 @@
 # Session events
 
-An MCP client can follow the **main conversation of any readable session**, including one another person started. This is the MCP Events webhook extension. A client with tools but no extension can poll `roam_read` with a cursor instead.
+An MCP client can follow the **main conversation of any readable session**, including one another person started. This is the MCP Events webhook extension. A client with tools but no extension can poll `roam.conversation.read` with a cursor instead.
 
 ## Subscribe
 
-1. Pick a session ID with `roam_sessions`. Call `events/list` for the event definition and its input and payload schemas.
+1. Pick a session ID with `roam.session.list`. Call `events/list` for the event definition and its input and payload schemas.
 2. Send `events/subscribe` with the parameters below. Replace the ID, URL and secret. The client must operate a reachable HTTPS callback on port 443 and generate a fresh `whsec_` secret with 24–64 random bytes encoded in standard Base64.
 3. Once subscribed, read the session immediately. Subscribe before sending work when possible. A new subscription does not replay earlier history.
 
@@ -48,7 +48,7 @@ Example notification:
 }
 ```
 
-Verify and deduplicate by `eventId`. Store the notification before acknowledging. The optional `actor`, `conversation` and `entry` are identifiers, not message content. Ignore your own echoes. For context, call `roam_read` with the **transcript** cursor and `roam_inbox` for pending decisions. The **event** cursor is always null.
+Verify and deduplicate by `eventId`. Store the notification before acknowledging. The optional `actor`, `conversation` and `entry` are identifiers, not message content. Ignore your own echoes. For context, call `roam.conversation.read` with the **transcript** cursor and `roam.request.list` for pending decisions. The **event** cursor is always null.
 
 ## Delivery and renewal
 

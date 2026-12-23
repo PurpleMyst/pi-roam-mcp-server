@@ -45,7 +45,7 @@ test("CLI enrollment persists without overriding a subsequent permission change"
 	const list = await fetch(fresh.url, {
 		method: "POST",
 		headers: { authorization, "content-type": "application/json" },
-		body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "roam_workspaces" } }),
+		body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "roam.workspace.list" } }),
 	});
 	assert.equal(list.status, 200);
 	const data = (await list.json()) as { result: { structuredContent: { workspaces: { role: string }[] } } };

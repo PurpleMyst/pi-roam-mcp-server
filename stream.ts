@@ -3,11 +3,13 @@ import {
 	AssistantEntry,
 	BACKGROUND_CONTEXT,
 	checkValue,
+	described,
 	int,
 	isChordError,
 	obj,
 	oneOf,
 	opt,
+	QUERY_MAX,
 	type SessionId,
 	type Static,
 	str,
@@ -16,13 +18,14 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, type InputAuthor, inputAuthor, saidParts } from "@earendil-works/pi-roam/v1/harness";
+import { SessionSearch } from "@earendil-works/pi-roam/v1/search";
 import { callerKey, type ServerRuntime, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, ChatEntry } from "@earendil-works/pi-roam/v1/sessions";
 import type { ConversationView, EntryId, EntryRecord, LiveState } from "@earendil-works/pi-roam/v1/worker";
 import { needsAttention } from "./decisions.ts";
 import type { Observe, Pulse, Reason, Snapshot } from "./events-api.ts";
 import { openSession } from "./sessions.ts";
-import { type Call, type Persona, type Tool, ToolError, tool } from "./tools.ts";
+import { type Call, checked, type Persona, sessionId, type Tool, ToolError, tool } from "./tools.ts";
 
 type Ctx = Call["ctx"];
 type State = "working" | "idle" | "failed" | "stopped";
@@ -45,29 +48,25 @@ function stateOf({ run, runFailure }: LiveState): State {
 // Every hold, including the worker, belongs to this one caller scope.
 async function withTranscript<T>(
 	ctx: Ctx,
-	session: SessionId,
-	asked: ConversationKey | undefined,
-	read: (stream: Stream) => Promise<T>,
+	{ session, conversation: asked, cursor }: Static<typeof Read>,
+	read: (stream: Stream, position?: Position) => Promise<T>,
 ): Promise<T | null> {
 	const agent = await openSession(ctx, session);
 	if (!agent) return null;
 	const conversation = asked ?? agent.main;
 	if (!Number.isSafeInteger(Number(conversation))) throw new ToolError("Invalid conversation.");
+	// Check the resolved target before a hold can wake a worker, especially if main has changed.
+	const position = cursor ? positionOf(cursor, session, conversation) : undefined;
 	const feed = withTicks(await ctx.get(AgentConversation, { session, conversation }), "read");
 	if (!feed) return null;
 	// AgentConversation sends Durable's view and entry records as unknown, with images as references.
 	const view = feed.view.value as ConversationView | null;
-	if (!view) throw new ToolError("Conversation unavailable. Check roam_inspect.");
+	if (!view) throw new ToolError("Conversation unavailable. Check roam.session.inspect.");
+	const head = view.entries.at(-1)?.id;
+	if (position && position.entry > (head ?? 0))
+		throw new ToolError("Cursor past the transcript. Read again without a cursor.");
 	const live = (view.docs["pi.live"] ?? {}) as LiveState;
-	const result = await read({
-		session,
-		conversation,
-		feed,
-		view,
-		head: view.entries.at(-1)?.id,
-		live,
-		state: stateOf(live),
-	});
+	const result = await read({ session, conversation, feed, view, head, live, state: stateOf(live) }, position);
 	// Synchronous values outlive their grants. A disconnect is retryable, not proof of revocation.
 	const status = feed.state.value;
 	if (status.kind === "ended") throw status.error;
@@ -103,6 +102,15 @@ async function page(ctx: Ctx, { feed, view, head }: Stream, limit: number, posit
 	return (await feed.entries({ maxEntry, order: "descending", limit }, ctx)) as Page;
 }
 
+/** A descending page of one tells us whether older rows exist. A gap must never return the preceding row. */
+async function atEntry(ctx: Ctx, { feed, head }: Stream, entry: EntryId): Promise<Page> {
+	if (head !== undefined && entry <= head) {
+		const result = (await feed.entries({ maxEntry: entry, order: "descending", limit: 1 }, ctx)) as Page;
+		if (result.items[0]?.id === entry) return result;
+	}
+	return { items: [], more: false };
+}
+
 type Row = { entry: string; at: number; text: string } & (
 	| { kind: "message"; sender: InputAuthor; to: "people" | "agent" }
 	| { kind: "answer" }
@@ -131,7 +139,20 @@ function rowOf(item: EntryRecord): Row | undefined {
 	}
 }
 
-const sessionId = str<SessionId>({ min: 1, max: 200 });
+const Read = obj({
+	session: sessionId,
+	conversation: opt(ConversationKey),
+	entry: opt(
+		described(str({ pattern: "^[1-9][0-9]{0,15}$" }), "Jump to one entry. Requires conversation; omit cursor."),
+	),
+	cursor: opt(
+		described(
+			str({ min: 1, max: 2048, pattern: "^[A-Za-z0-9_-]+$" }),
+			"Pass cursor for newer entries or older for earlier history.",
+		),
+	),
+	limit: opt(described(int({ min: 1, max: 100 }), "Native entries per page, including hidden activity (default 30).")),
+});
 const ReadCursor = obj({
 	session: sessionId,
 	conversation: ConversationKey,
@@ -139,7 +160,11 @@ const ReadCursor = obj({
 	direction: oneOf("after", "before"),
 });
 
-function positionOf(cursor: string, stream: Stream): Position {
+function encodeCursor(value: Static<typeof ReadCursor>) {
+	return Buffer.from(JSON.stringify(value)).toString("base64url");
+}
+
+function positionOf(cursor: string, session: SessionId, conversation: ConversationKey): Position {
 	let decoded: Static<typeof ReadCursor>;
 	try {
 		decoded = JSON.parse(Buffer.from(cursor, "base64url").toString());
@@ -148,9 +173,10 @@ function positionOf(cursor: string, stream: Stream): Position {
 	}
 	if (
 		checkValue(ReadCursor, decoded) !== undefined ||
-		decoded.session !== stream.session ||
-		decoded.conversation !== stream.conversation ||
-		decoded.entry > (stream.head ?? 0)
+		decoded.session !== session ||
+		decoded.conversation !== conversation ||
+		(decoded.direction === "before" && decoded.entry === 0) ||
+		encodeCursor(decoded) !== cursor
 	) {
 		throw new ToolError("Cursor does not match this session and conversation. Read again without a cursor.");
 	}
@@ -181,38 +207,73 @@ function visible({ items, more }: Page, direction: Position["direction"]) {
 
 export const streamTools: Tool[] = [
 	tool({
-		name: "roam_read",
+		name: "roam.conversation.search",
 		readOnly: true,
 		description:
-			"Read committed messages with native senders and final answers, oldest first. Default: newest page of main; optionally give a conversation key from roam_inspect. Keep cursor for newer changes (repeat while more), or pass older as cursor for earlier history. Use the same session and conversation. Limit counts native entries including omitted activity, so pages can be empty.",
-		input: obj({
-			session: sessionId,
-			conversation: opt(ConversationKey),
-			cursor: opt(str({ min: 1, max: 2048, pattern: "^[A-Za-z0-9_-]+$" })),
-			limit: opt(int({ min: 1, max: 100 })),
-		}),
-		async run({ session, conversation: asked, cursor, limit = 30 }, { ctx }) {
-			const result = await withTranscript(ctx, session, asked, async (stream) => {
-				const { conversation, state, live } = stream;
-				const position = cursor ? positionOf(cursor, stream) : undefined;
-				const forward = position?.direction === "after";
-				const raw = await page(ctx, stream, limit, position);
-				const { entries, more, boundary } = visible(raw, position?.direction ?? "before");
-				const mark = (direction: Position["direction"], entry: number) =>
-					Buffer.from(JSON.stringify({ session, conversation, direction, entry })).toString("base64url");
-				const end = forward ? boundary || position.entry : (raw.items.at(-1)?.id ?? 0);
-				return {
+			"Search indexed messages in readable sessions without waking workers. Pass a hit to roam.conversation.read. The index can lag or match hidden entries.",
+		input: obj({ query: str({ min: 1, max: QUERY_MAX }), limit: opt(int({ min: 1, max: 100 })) }),
+		async run({ query, limit = 25 }, { ctx }) {
+			if (!query.trim() || query.includes("\0")) throw new ToolError("Enter a non-blank search query without NUL.");
+			if (ctx.principal?.kind !== "person") throw new ToolError("A person is required to search sessions.");
+			// SessionSearch checks live Read before ranking and again on the final hits. Its snippets can
+			// contain intermediate assistant text. Return only coordinates the transcript can reopen.
+			const unavailable = "Session search unavailable.";
+			const index = await checked(ctx.get(SessionSearch, {}), unavailable);
+			const matches = await checked(index.search({ query, limit }, ctx), unavailable);
+			const hits = matches
+				.slice(0, limit)
+				.filter(
+					({ session, conversation, entry }) =>
+						checkValue(sessionId, session) === undefined &&
+						Number.isSafeInteger(Number(conversation)) &&
+						Number.isSafeInteger(entry),
+				)
+				.map(({ session, conversation, entry }) => ({ session, conversation, entry: String(entry) }));
+			return { hits };
+		},
+	}),
+	tool({
+		name: "roam.conversation.read",
+		readOnly: false,
+		destructive: true,
+		description:
+			"Read transcript messages and final answers. Can wake a worker and resume work. Default: newest on main. Keep session and conversation; follow more even on empty pages.",
+		input: Read,
+		async run(args, { ctx }) {
+			const target = args.entry ? Number(args.entry) : undefined;
+			if (target !== undefined) {
+				if (!args.conversation || args.cursor)
+					throw new ToolError("For an entry, give conversation and omit cursor.");
+				if (!Number.isSafeInteger(target)) throw new ToolError("Invalid entry ID.");
+			}
+			const read = withTranscript(ctx, args, async (stream, position) => {
+				const { session, conversation, state, live, head } = stream;
+				const about = {
 					session,
 					conversation,
 					state,
 					...(state === "failed" ? { failure: live.runFailure?.reason } : {}),
+				};
+				const forward = position?.direction === "after";
+				const raw = target
+					? await atEntry(ctx, stream, target as EntryId)
+					: await page(ctx, stream, args.limit ?? 30, position);
+				const { entries, more, boundary } = visible(raw, position?.direction ?? "before");
+				if (target && !entries.length) return { ...about, entries, not_displayed: true };
+				const mark = (direction: Position["direction"], entry: number) =>
+					encodeCursor({ session, conversation, direction, entry });
+				const end = forward ? boundary || position.entry : (raw.items.at(-1)?.id ?? 0);
+				return {
+					...about,
 					entries,
 					cursor: mark("after", end),
-					more: forward && more,
+					more: target ? end < (head ?? 0) : forward && more,
 					...(!forward && more && boundary ? { older: mark("before", boundary) } : {}),
 				};
 			});
-			if (!result) throw new ToolError("Session unavailable or transcript access denied.");
+			const denied = "Session unavailable or transcript access denied.";
+			const result = await checked(read, denied);
+			if (!result) throw new ToolError(denied);
 			return result;
 		},
 	}),
@@ -318,6 +379,6 @@ async function changes(ctx: Ctx, stream: Stream, cursor?: string): Promise<Snaps
 export function observer(runtime: ServerRuntime): Observe {
 	return (who, session, cursor) =>
 		asPerson(runtime, who, session, (ctx, id) =>
-			withTranscript(ctx, id, undefined, (stream) => changes(ctx, stream, cursor)),
+			withTranscript(ctx, { session: id }, (stream) => changes(ctx, stream, cursor)),
 		);
 }

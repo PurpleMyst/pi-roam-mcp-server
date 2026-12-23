@@ -83,8 +83,8 @@ function callback(t: TestContext) {
 test("MCP follows someone else’s existing session; only new signed metadata leaves the Pi", async (t) => {
 	const { workspace, server, call, rpc } = await fixture(t);
 	const other = await connectTo(server, "other", "Other");
-	const { session } = await other.call("roam_create", { workspace, name: "Private title" });
-	await other.call("roam_send", { session, text: "Prior history", mode: "chat", request_id: "before" });
+	const { session } = await other.call("roam.session.create", { workspace, name: "Private title" });
+	await other.call("roam.conversation.send", { session, text: "Prior history", mode: "chat", request_id: "before" });
 	const { calls, dials, receiver } = callback(t);
 	const listed = await rpc("events/list");
 	assert.equal(listed.result.events[0].name, name);
@@ -98,14 +98,14 @@ test("MCP follows someone else’s existing session; only new signed metadata le
 	assert.equal(typeof verify.body.challenge, "string");
 	signed(verify, result.id, key);
 	const pushed = once(receiver, "delivery", { signal: AbortSignal.timeout(15_000) });
-	const { conversation } = await other.call("roam_send", {
+	const { conversation } = await other.call("roam.conversation.send", {
 		session,
 		text: "Secret note",
 		mode: "chat",
 		request_id: "chat",
 	});
 	await pushed;
-	const [, { entry, at }] = (await call("roam_read", { session })).entries;
+	const [, { entry, at }] = (await call("roam.conversation.read", { session })).entries;
 	assert.equal(calls.length, 2);
 	const post = calls[1];
 	signed(post, result.id, key);

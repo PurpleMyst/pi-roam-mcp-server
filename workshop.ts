@@ -6,6 +6,7 @@ import {
 	editor,
 	int,
 	isChordError,
+	lit,
 	obj,
 	opt,
 	pathParts,
@@ -28,9 +29,8 @@ import {
 	reachMachine,
 } from "@earendil-works/pi-roam/v1/server/environments";
 import { openSession, sessionChoices } from "./sessions.ts";
-import { type Call, type Tool, ToolError, tool } from "./tools.ts";
+import { type Call, sessionId, type Tool, ToolError, tool } from "./tools.ts";
 
-const sessionField = described(str<SessionId>({ min: 1, max: 200 }), "Session ID from roam_sessions or roam_create.");
 const filePath = described(
 	str({ min: 1, max: 4096, pattern: "^[^\\x00]+$" }),
 	"Relative to the main conversation's folder or absolute on its machine. No shell expansion.",
@@ -43,11 +43,11 @@ async function current({ ctx, who }: Call, session: SessionId, expected?: Locati
 	if (principal?.kind !== "person" || principal.person !== who.person)
 		throw new ToolError("A signed-in person is required.");
 	const opened = await openSession(ctx, session);
-	if (!opened) throw new ToolError("Session unavailable. Check your access with roam_sessions.");
+	if (!opened) throw new ToolError("Session unavailable. Check your access with roam.session.list.");
 	const { location } = await sessionChoices(ctx, opened);
 	if (!location) throw new ToolError("This session has no working location. Choose a machine and folder in Roam.");
 	if (expected && (expected.machine !== location.machine || expected.folder !== location.folder))
-		throw new ToolError("Working location changed. Check roam_inspect before proceeding.");
+		throw new ToolError("Working location changed. Check roam.session.inspect before proceeding.");
 	return { location, principal };
 }
 
@@ -155,19 +155,18 @@ function textPage(text: string, offset: number, limit: number) {
 
 export const workshopTools: Tool[] = [
 	tool({
-		name: "roam_exec",
+		name: "roam.shell.exec",
 		destructive: true,
-		idempotent: false,
 		description:
-			"Run a shell command, including edits, in the session's current main working folder. Requires session Editor and machine Use. Full machine privileges, NOT sandboxed. Fresh non-interactive shell with minimal environment. Returns exit_code, timed_out, and the final 16 KiB of combined output. Check effects before retrying.",
+			"Run an unsandboxed shell command as the machine user in main’s folder. Session Editor + machine Use. Check exit_code and timed_out; last 16 KiB. No auto-retry.",
 		input: obj({
-			session: sessionField,
+			session: sessionId,
 			command: str({ min: 1, max: 32768, pattern: "^[^\\x00]+$" }),
 			timeout_seconds: opt(described(int({ min: 1, max: 45 }), "Default 15 seconds.")),
 			expected_location: opt(
 				described(
 					LocationInput,
-					"Optional guard: pass location from roam_inspect to refuse a different machine or working folder.",
+					"Optional guard: pass location from roam.session.inspect to refuse a different machine or working folder.",
 				),
 			),
 		}),
@@ -175,12 +174,12 @@ export const workshopTools: Tool[] = [
 			execute(call, session, command, timeout_seconds, expected_location),
 	}),
 	tool({
-		name: "roam_files",
+		name: "roam.file.list",
 		readOnly: true,
 		description:
-			"Browse a folder through Roam Files, defaulting to the session's working folder. Folders first; hidden entries optional. Returns names, kinds and sizes in bytes. Use next_offset to page through up to 10,000 entries.",
+			"List files in a folder (default main’s). Folders first; page via next_offset up to 10,000 entries. Machine Use can reach outside the project.",
 		input: obj({
-			session: sessionField,
+			session: sessionId,
 			path: opt(filePath),
 			hidden: opt(bool()),
 			offset: opt(int({ min: 0, max: ENTRY_LIMIT - 1 })),
@@ -226,12 +225,31 @@ export const workshopTools: Tool[] = [
 		},
 	}),
 	tool({
-		name: "roam_read_file",
+		name: "roam.file.search",
 		readOnly: true,
 		description:
-			"Read UTF-8 text up to 1 MiB via Roam Files. Offset and limit are Unicode characters, starting at zero; pass next_offset as offset to continue. Read without machine Use is limited to this session's folders and uploads.",
+			"Search file and folder paths (not contents) below path, default working folder. Up to 20 ranked relative paths. Results can be partial.",
 		input: obj({
-			session: sessionField,
+			session: sessionId,
+			path: opt(filePath),
+			query: str({ min: 1, max: 200, pattern: "\\S" }),
+			only: opt(lit("folders")),
+		}),
+		async run({ session, path = ".", query, only }, call) {
+			return atPath(call, session, path, async ({ machine, path: folder, context }) => {
+				const files = await call.ctx.get(Files, { workspace: session, machine });
+				const found = await files.search({ folder, query, ...(only ? { only } : {}) }, context);
+				return { session, machine, folder, files: found.files, partial: found.partial };
+			});
+		},
+	}),
+	tool({
+		name: "roam.file.read",
+		readOnly: true,
+		description:
+			"Read a UTF-8 file ≤1 MiB. Offset and limit count code points. Page via next_offset. Machine Use can reach outside the project.",
+		input: obj({
+			session: sessionId,
 			path: filePath,
 			offset: opt(int({ min: 0, max: FILES_TEXT_MAX })),
 			limit: opt(described(int({ min: 1, max: 16384 }), "Characters per page (default 8,192).")),

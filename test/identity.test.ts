@@ -14,8 +14,8 @@ test("only connector credentials on this route, one real identity per client", a
 	assert.equal((await fetch(a.url, { headers: { authorization: a.authorization } })).status, 405);
 	assert.notEqual(a.person, a.owner.person);
 	assert.notEqual(a.person, b.person);
-	assert.deepEqual(await a.call("roam_whoami"), { person: a.person, name: "Reviewer" });
-	assert.deepEqual(await b.call("roam_whoami"), { person: b.person, name: "Second client" });
+	assert.deepEqual(await a.call("roam.person.self"), { person: a.person, name: "Reviewer" });
+	assert.deepEqual(await b.call("roam.person.self"), { person: b.person, name: "Second client" });
 	const rotated = await control(a.server.dataDir, { action: "rotate", alias: "reviewer" });
 	assert.equal((await a.post(ping)).status, 401);
 	const authorization = (await readFile(rotated.authorizationFile, "utf8")).trim();

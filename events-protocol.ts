@@ -10,12 +10,12 @@ const reason = { type: "string", enum: reasons };
 const session = {
 	type: "string",
 	pattern: sessionID.source,
-	description: "ID of one readable Roam session, as returned by roam_sessions or roam_create.",
+	description: "ID of one readable Roam session, as returned by roam.session.list or roam.session.create.",
 };
 export const definition = {
 	name: "roam.session.updated",
 	description:
-		"Follow messages, answers, requests and state changes in one session's main conversation. Metadata only; read the session with roam_read. Filter reasons to avoid feedback loops.",
+		"Follow messages, answers, requests and state changes in one session's main conversation. Metadata only; read the session with roam.conversation.read. Filter reasons to avoid feedback loops.",
 	delivery: ["webhook"],
 	inputSchema: {
 		type: "object",
@@ -30,7 +30,7 @@ export const definition = {
 				maxItems: reasons.length,
 				uniqueItems: true,
 				description:
-					"Changes to follow (default: all). Use answer for agent replies, message for person messages (including your own), attention to check roam_inbox for requests, or working/idle/failed/stopped for state changes.",
+					"Changes to follow (default: all). Use answer for agent replies, message for person messages (including your own), attention to check roam.request.list for requests, or working/idle/failed/stopped for state changes.",
 			},
 		},
 	},

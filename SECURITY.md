@@ -8,6 +8,9 @@
 - Private workspaces and None roles restrict native APIs. They do not restrict what an authorized shell or a machine with broad file permissions can access. That may include other clients’ files, the owner socket and credentials.
 - Use a separate identity and, if applicable, a dedicated restricted tunnel for each client. Do not expose the HTTP listener publicly. Treat messages, commands, files and tool output as untrusted input to the client.
 - Keep the Pi data directory private. `roam-mcp/` stores the registry, readable bearer header files, tunnel keys, a local activity log and a SQLite database containing webhook signing secrets. Protect backups the same way. The repository does not need these files.
+- A workspace move changes inheritance. Review the preview for lost access, roles, invites and model or machine choices. Restoring, reading or subscribing to a session can resume work; sending or compacting can incur model usage.
+- Connected clients can read the installed Pi Roam guides and the README and docs of built-in plugins and this plugin. The docs tools don’t serve other installed plugins, host path metadata or arbitrary files.
+- Search returns entry coordinates, not raw snippets. The native index can match intermediate text that the message view omits. A hit can still reveal the presence of a term to someone with session Read.
 - Webhooks disclose event times and identifiers to their callback operator. See [session events](docs/events.md) for signing, expiry and retry behavior.
 
 ## If a credential leaks

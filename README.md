@@ -126,10 +126,10 @@ Dot reads the conversation on your Pi and answers in ChatGPT. You don’t need t
 ```text
 In Android review, reply to
 Sam in chat: “I’ll test it.”
-Don’t start the agent.
+Don’t prompt the agent.
 ```
 
-Sam sees **ChatGPT Dot** next to the reply. A chat message doesn’t start an agent turn.
+Sam sees **ChatGPT Dot** next to the reply. Chat adds no agent prompt. Opening a conversation can still resume pending work.
 
 ### Ask the agent to keep working
 
@@ -140,6 +140,35 @@ tests before changing code.
 ```
 
 Dot passes your request to the session’s main agent. You can watch the work in Pi Roam.
+
+### Look up how Pi Roam works
+
+```text
+Read the Roles section in the installed Pi Roam guide.
+How do roles work in private places? Cite the guide.
+```
+
+Dot can read Pi Roam’s own guides, built-in plugin docs and this server’s tool reference directly. Start with `roam.docs.read` and `pi:pi-roam`.
+
+### Start with the right model
+
+```text
+In the Android project, find the reasoning models available to a
+new session. If the one we agreed on is available, create a private
+review session with it. Verify the settings without starting a turn.
+```
+
+Dot can also change an existing session’s model or working folder without asking the agent to change itself. It needs **Configure** on that session.
+
+### Recover an archived session
+
+```text
+Find the archived Android review session. If there is exactly one,
+restore it and preview moving it into the Android project. Tell me
+what access would change. Don’t move it yet.
+```
+
+Restoring a session can resume work. A move keeps the session and its history, but can change people’s access and which machines and models are available.
 
 ### Get the test results when they’re ready
 

@@ -3,7 +3,6 @@ import {
 	compareNames,
 	described,
 	int,
-	isChordError,
 	type KindName,
 	Locate,
 	matches,
@@ -13,6 +12,7 @@ import {
 	NOT_ASKED,
 	obj,
 	opt,
+	sessionOf,
 	str,
 	ThingPlace,
 	ThingsList,
@@ -32,10 +32,9 @@ import {
 	DocumentKind,
 	DocumentMarkdown,
 } from "@earendil-works/pi-roam/v1/markdown-documents";
-import { type Call, type Tool, ToolError, tool } from "./tools.ts";
+import { LocationChoiceInputOrNull, ModelChoiceOrNull, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { type Call, checked, nameField, type Tool, ToolError, tool, workspaceId } from "./tools.ts";
 
-const workspaceId = str<WorkspaceId>({ min: 1, max: 200 });
-const name = str({ min: 1, max: NAME_MAX, pattern: "\\S" });
 const target = {
 	document: str<DocumentId>({ min: 1, max: 200 }),
 	workspace: opt(
@@ -46,26 +45,15 @@ const target = {
 	),
 };
 
-// A native refusal can quote private text, machine errors or other data. Send only our own explanation.
-async function checked<T>(call: Promise<T>, refusal: string): Promise<T> {
-	try {
-		return await call;
-	} catch (error) {
-		if (
-			isChordError(error, "forbidden") ||
-			isChordError(error, "gone") ||
-			(isChordError(error, "invalid") && error.reason === "args")
-		)
-			throw new ToolError(refusal);
-		throw error;
-	}
-}
-
 const NO_WORKSPACE = "Workspace unavailable or not permitted.";
 const NO_DOCUMENT = "Markdown document unavailable or not permitted.";
 
 // Use Workspace as the signed-in person. The native make checks access again at commit and records the maker.
-async function maker(ctx: Call["ctx"], workspace: WorkspaceId, kind: typeof DocumentKind | typeof Project) {
+async function maker(
+	ctx: Call["ctx"],
+	workspace: WorkspaceId,
+	kind: typeof DocumentKind | typeof Project | typeof SessionWorkspace,
+) {
 	const place = withTicks(await checked(ctx.get(Workspace, { workspace }), NO_WORKSPACE), "make");
 	if (!place?.makes || !mayMake(place.makes.value, kind)) {
 		throw new ToolError("Cannot create this kind here. Check the workspace, Editor access and enabled plugins.");
@@ -114,23 +102,56 @@ function documentPage(text: string, offset: number, limit: number) {
 
 export const collabTools: Tool[] = [
 	tool({
-		name: "roam_create_project",
+		name: "roam.session.create",
+		destructive: false,
 		description:
-			"Create a Coding project under workspace using an existing absolute folder. Defaults to This device and inherits the default model. Returns the new workspace ID for roam_create.",
-		input: obj({ workspace: workspaceId, name, folder: TypedPath, machine: opt(MachineId) }),
+			"Create a session without starting a turn. Omit choices to inherit. shared=false makes it private. Inspect before sending. Never replay a create.",
+		input: obj({
+			workspace: workspaceId,
+			name: nameField,
+			model: opt(described(ModelChoiceOrNull, "From roam.model.list at the parent; null selects no model.")),
+			location: opt(
+				described(
+					LocationChoiceInputOrNull,
+					"Existing folder or fresh scratch on a machine; null requests scratch on This device.",
+				),
+			),
+			shared: opt(bool()),
+		}),
+		async run({ workspace, name, ...input }, { ctx }) {
+			const place = await maker(ctx, workspace, SessionWorkspace);
+			const made = await checked(
+				place.makeWorkspace({ kind: SessionWorkspace.name, name: name.trim(), input }, ctx),
+				"Session refused. Check the parent, offered model, machine access and folder.",
+			);
+			return { session: sessionOf(made.workspace) };
+		},
+	}),
+	tool({
+		name: "roam.project.create",
+		description:
+			"Create a project in an existing folder. Omit machine for This device, model to inherit. private applies to the project. Never replay a create.",
+		input: obj({
+			workspace: workspaceId,
+			name: nameField,
+			folder: TypedPath,
+			machine: opt(MachineId),
+			model: opt(ModelChoiceOrNull),
+			private: opt(bool()),
+		}),
 		destructive: false,
 		async run({ workspace, name, ...input }, { ctx }) {
 			const place = await maker(ctx, workspace, Project);
 			return checked(
 				place.makeWorkspace({ kind: Project.name, name: name.trim(), input: input satisfies ProjectInput }, ctx),
-				"Project refused. Check the folder, machine access and default model.",
+				"Project refused. Check the folder, machine access and offered model.",
 			);
 		},
 	}),
 	tool({
-		name: "roam_things",
+		name: "roam.thing.list",
 		description:
-			"List things in a workspace or session by name. Each row gives the home workspace and permissions (ticks) here. Use its thing ID as document or machine. Pass next_offset as offset to continue.",
+			"List visible things (machines, documents) and permissions here. Use thing ID as document or machine. Page via next_offset.",
 		input: obj({
 			workspace: workspaceId,
 			kind: opt(
@@ -166,10 +187,10 @@ export const collabTools: Tool[] = [
 		},
 	}),
 	tool({
-		name: "roam_create_document",
+		name: "roam.document.create",
 		description:
-			"Create a shared Markdown document in a workspace or session (pass its ID as workspace). Returns document. The document may contain up to 2 MiB of UTF-8.",
-		input: obj({ workspace: workspaceId, name, markdown: opt(DocumentMarkdown) }),
+			"Create a live Markdown document in a workspace or session. Up to 2 MiB UTF-8. Never replay a create.",
+		input: obj({ workspace: workspaceId, name: nameField, markdown: opt(DocumentMarkdown) }),
 		destructive: false,
 		async run({ workspace, name, markdown = "" }, { ctx }) {
 			const place = await maker(ctx, workspace, DocumentKind);
@@ -181,9 +202,9 @@ export const collabTools: Tool[] = [
 		},
 	}),
 	tool({
-		name: "roam_read_document",
+		name: "roam.document.read",
 		description:
-			"Read live Markdown. Offset (zero-based) and limit (default 8000) count Unicode code points. Pass next_offset as offset to continue. People may edit between reads.",
+			"Read live Markdown. Offset and limit count code points. Page via next_offset; edits can shift pages.",
 		input: obj({
 			...target,
 			offset: opt(int({ min: 0, max: DOCUMENT_BYTES_MAX })),
@@ -197,9 +218,8 @@ export const collabTools: Tool[] = [
 		},
 	}),
 	tool({
-		name: "roam_edit_document",
-		description:
-			"Edit live Markdown with ordered exact replacements. Each old must match exactly once after preceding edits or nothing changes. Prefer this over overwriting collaborators' work.",
+		name: "roam.document.edit",
+		description: "Edit live Markdown atomically. Each old must match once after prior edits, or nothing changes.",
 		input: obj({ ...target, edits: DocumentEdits }),
 		destructive: true,
 		async run({ edits, ...at }, { ctx }) {
@@ -212,9 +232,9 @@ export const collabTools: Tool[] = [
 		},
 	}),
 	tool({
-		name: "roam_write_document",
+		name: "roam.document.write",
 		description:
-			"Replace the entire Markdown document (2 MiB UTF-8 max). This can overwrite other people's changes. Read all pages first or use roam_edit_document for targeted changes.",
+			"Overwrite a whole Markdown document (≤2 MiB UTF-8). Can lose concurrent edits. Prefer roam.document.edit.",
 		input: obj({ ...target, markdown: DocumentMarkdown }),
 		destructive: true,
 		async run({ markdown, ...at }, { ctx }) {

@@ -37,9 +37,9 @@ async function workshop(t: TestContext) {
 	return { call, session, location, role, machineRole, home: server.home, server, owner };
 }
 
-test("roam_exec targets the main folder and returns nonzero exits, bounded output and timeouts", async (t) => {
+test("roam.shell.exec targets the main folder and returns nonzero exits, bounded output and timeouts", async (t) => {
 	const { call, session, location, home } = await workshop(t);
-	const result = await call("roam_exec", {
+	const result = await call("roam.shell.exec", {
 		session,
 		expected_location: location,
 		command: "pwd; printf 'problem' >&2; exit 7",
@@ -49,21 +49,21 @@ test("roam_exec targets the main folder and returns nonzero exits, bounded outpu
 	assert.ok(result.output.includes("problem"));
 	assert.equal(result.omitted_bytes, 0);
 	await assert.rejects(
-		call("roam_exec", { session, command: "pwd", expected_location: { ...location, folder: home } }),
+		call("roam.shell.exec", { session, command: "pwd", expected_location: { ...location, folder: home } }),
 		/location changed/,
 	);
-	await assert.rejects(call("roam_exec", { session, command: "pwd", timeout_seconds: 9999 }));
+	await assert.rejects(call("roam.shell.exec", { session, command: "pwd", timeout_seconds: 9999 }));
 	// The 16 KiB boundary falls inside a four-byte character: don't emit a broken prefix.
-	const tail = await call("roam_exec", { session, command: "printf '%020000d🌿%016380dEND' 0 0" });
+	const tail = await call("roam.shell.exec", { session, command: "printf '%020000d🌿%016380dEND' 0 0" });
 	assert.equal(tail.output.length, 16383);
 	assert.ok(tail.output.endsWith("END"));
 	assert.equal(tail.omitted_bytes, 20004);
-	const timeout = await call("roam_exec", { session, command: "sleep 5", timeout_seconds: 1 });
+	const timeout = await call("roam.shell.exec", { session, command: "sleep 5", timeout_seconds: 1 });
 	assert.equal(timeout.timed_out, true);
 	assert.equal(timeout.exit_code, null);
 });
 
-test("roam_files finds new entries beyond the first native page while another person keeps Files open", async (t) => {
+test("roam.file.list finds new entries beyond the first native page while another person keeps Files open", async (t) => {
 	const {
 		call,
 		session,
@@ -85,7 +85,7 @@ test("roam_files finds new entries beyond the first native page while another pe
 			const open = await pane.entries.watch(ctx);
 			try {
 				await writeFile(join(folder, "z-last"), "fresh");
-				const page = await call("roam_files", { session, offset: FILES_PAGE });
+				const page = await call("roam.file.list", { session, offset: FILES_PAGE });
 				assert.deepEqual(page.entries, [{ name: "z-last", kind: "file", size: 5 }]);
 			} finally {
 				await open.stop();
@@ -109,37 +109,47 @@ test("losing machine Use keeps native in-folder Reads only; losing session acces
 	await writeFile(join(folder, "raw"), new Uint8Array([0]));
 	await writeFile(join(home, "outside"), "out of scope");
 	await symlink(join(home, "outside"), join(folder, "link"));
-	assert.equal((await call("roam_read_file", { session, path: "link" })).text, "out of scope");
-	assert.equal((await call("roam_exec", { session, command: "pwd" })).exit_code, 0);
+	assert.equal((await call("roam.file.read", { session, path: "link" })).text, "out of scope");
+	assert.equal((await call("roam.shell.exec", { session, command: "pwd" })).exit_code, 0);
 	// Use inherited from Global alone is not enough to run commands through a read-only session.
 	await role("participant");
-	await assert.rejects(call("roam_exec", { session, command: "pwd" }), /Editor/);
+	await assert.rejects(call("roam.shell.exec", { session, command: "pwd" }), /Editor/);
 	await machineRole("viewer");
-	const files = await call("roam_files", { session, limit: 1 });
+	const files = await call("roam.file.list", { session, limit: 1 });
 	assert.equal(files.folder, folder);
 	assert.deepEqual(
 		files.entries.map((entry: { kind: string }) => entry.kind),
 		["symlink"],
 	);
-	const rest = await call("roam_files", { session, offset: files.next_offset });
+	const rest = await call("roam.file.list", { session, offset: files.next_offset });
 	assert.deepEqual(
 		rest.entries.map((entry: { name: string }) => entry.name),
 		["message.txt", "raw"],
 	);
-	const first = await call("roam_read_file", { session, path: "message.txt", limit: 2 });
+	await mkdir(join(folder, "message-folder"));
+	const directories = await call("roam.file.search", { session, query: "message", only: "folders" });
+	assert.deepEqual(
+		directories.files.map((hit: { path: string }) => hit.path),
+		["message-folder"],
+	);
+	const hits = await call("roam.file.search", { session, query: "message.txt" });
+	assert.equal(hits.folder, folder);
+	assert.equal(hits.files[0].path, "message.txt");
+	await assert.rejects(call("roam.file.search", { session, path: "..", query: "outside" }), /unavailable/);
+	const first = await call("roam.file.read", { session, path: hits.files[0].path, limit: 2 });
 	assert.equal(first.text, "A🌿");
-	assert.equal((await call("roam_read_file", { session, path: "message.txt", offset: first.next_offset })).text, "B");
-	await assert.rejects(call("roam_read_file", { session, path: "raw" }), /UTF-8/);
-	await assert.rejects(call("roam_files", { session, path: ".." }), /unavailable/);
+	assert.equal((await call("roam.file.read", { session, path: "message.txt", offset: first.next_offset })).text, "B");
+	await assert.rejects(call("roam.file.read", { session, path: "raw" }), /UTF-8/);
+	await assert.rejects(call("roam.file.list", { session, path: ".." }), /unavailable/);
 	for (const path of ["../outside", "link"])
-		await assert.rejects(call("roam_read_file", { session, path }), /unavailable/);
+		await assert.rejects(call("roam.file.read", { session, path }), /unavailable/);
 	// Editor alone cannot override being removed from the machine.
 	await role("editor");
 	await machineRole("none");
-	await assert.rejects(call("roam_exec", { session, command: "pwd" }), /Use/);
-	await assert.rejects(call("roam_read_file", { session, path: "message.txt" }), /unavailable/);
+	await assert.rejects(call("roam.shell.exec", { session, command: "pwd" }), /Use/);
+	await assert.rejects(call("roam.file.read", { session, path: "message.txt" }), /unavailable/);
 	await role("none");
-	await assert.rejects(call("roam_files", { session }), /Session unavailable/);
-	await assert.rejects(call("roam_read_file", { session, path: "message.txt" }), /Session unavailable/);
-	await assert.rejects(call("roam_exec", { session, command: "pwd" }), /Session unavailable/);
+	await assert.rejects(call("roam.file.list", { session }), /Session unavailable/);
+	await assert.rejects(call("roam.file.read", { session, path: "message.txt" }), /Session unavailable/);
+	await assert.rejects(call("roam.shell.exec", { session, command: "pwd" }), /Session unavailable/);
 });

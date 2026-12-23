@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { McpClient, STATELESS_PROTOCOL_VERSION, StreamableHttpTransport } from "@earendil-works/pi-roam/v1/server";
 import { control } from "../control.ts";
-import { fixture } from "./pi.ts";
+import { connectTo, fixture } from "./pi.ts";
 
 test("Roam MCP client discovers tools and events on classic and stateless protocols", async (t) => {
 	const { post, url, authorization, person, server, workspace, call } = await fixture(t);
@@ -15,11 +15,14 @@ test("Roam MCP client discovers tools and events on classic and stateless protoc
 			assert.ok("events" in init.capabilities);
 			assert.equal(init.protocolVersion, protocol === "auto" ? "2025-11-25" : STATELESS_PROTOCOL_VERSION);
 			const tools = await client.listTools();
-			assert.ok(tools.find((t) => t.name === "roam_read")?.annotations?.readOnlyHint);
-			assert.equal(tools.find((t) => t.name === "roam_exec")?.annotations?.readOnlyHint, false);
+			for (const entry of tools) assert.match(entry.name, /^roam\.[a-z_]+\.[a-z_]+$/);
+			assert.ok(tools.find((t) => t.name === "roam.session.inspect")?.annotations?.readOnlyHint);
+			// A transcript hold can resume the session worker.
+			assert.equal(tools.find((t) => t.name === "roam.conversation.read")?.annotations?.readOnlyHint, false);
+			assert.equal(tools.find((t) => t.name === "roam.shell.exec")?.annotations?.readOnlyHint, false);
 			const events = await client.request<{ events: Array<{ name: string }> }>("events/list", {});
 			assert.equal(events.events[0].name, "roam.session.updated");
-			const me = await client.callTool("roam_whoami", {});
+			const me = await client.callTool("roam.person.self", {});
 			assert.deepEqual(me.structuredContent, { person, name: "Reviewer" });
 		} finally {
 			await client.close();
@@ -29,13 +32,13 @@ test("Roam MCP client discovers tools and events on classic and stateless protoc
 	const command = {
 		jsonrpc: "2.0",
 		method: "tools/call",
-		params: { name: "roam_create", arguments: { workspace, name: "Do not execute" } },
+		params: { name: "roam.session.create", arguments: { workspace, name: "Do not execute" } },
 	};
 	assert.equal((await post(command)).status, 202);
 	const headers = {
 		"mcp-protocol-version": STATELESS_PROTOCOL_VERSION,
 		"mcp-method": "tools/call",
-		"mcp-name": "roam_whoami",
+		"mcp-name": "roam.person.self",
 	};
 	const _meta = {
 		"io.modelcontextprotocol/protocolVersion": STATELESS_PROTOCOL_VERSION,
@@ -45,12 +48,95 @@ test("Roam MCP client discovers tools and events on classic and stateless protoc
 	const res = await post({ ...command, id: 12, params: { ...command.params, _meta } }, headers);
 	assert.equal(res.status, 400);
 	assert.equal(((await res.json()) as { error: { code: number } }).error.code, -32020);
-	assert.equal((await call("roam_sessions")).total, 0);
+	assert.equal((await call("roam.session.list")).total, 0);
 	const trail = await control(server.dataDir, { action: "activity" });
 	assert.equal(
-		trail.activity.filter((row) => row.person === person && row.operation === "roam_whoami" && row.ok).length,
+		trail.activity.filter((row) => row.person === person && row.operation === "roam.person.self" && row.ok).length,
 		2,
 	);
 	assert.ok(!JSON.stringify(trail).includes("Do not execute"));
-	assert.ok(!JSON.stringify(trail).includes("roam_create"));
+	assert.ok(!JSON.stringify(trail).includes("roam.session.create"));
+});
+
+test("stateless discovery, complete results and metadata checks work without an initialize handshake", async (t) => {
+	const { post, rpc, workspace } = await fixture(t);
+	const version = STATELESS_PROTOCOL_VERSION;
+	const protocol = { "io.modelcontextprotocol/protocolVersion": version };
+	const meta = { ...protocol, "io.modelcontextprotocol/clientCapabilities": {} };
+	async function request(method: string, params: Record<string, unknown> = {}, headers: Record<string, string> = {}) {
+		const response = await post(
+			{ jsonrpc: "2.0", id: 1, method, params: { _meta: meta, ...params } },
+			{
+				"mcp-protocol-version": version,
+				"mcp-method": method,
+				...(typeof params.name === "string" ? { "mcp-name": params.name } : {}),
+				...headers,
+			},
+		);
+		return { status: response.status, ...JSON.parse(await response.text()) };
+	}
+	for (const method of ["server/discover", "tools/list"]) {
+		const { result } = await request(method);
+		assert.equal(result.resultType, "complete");
+		assert.equal(result.cacheScope, "private");
+		assert.equal(result.ttlMs, 0);
+	}
+	const requested = "2099-01-01";
+	const unsupported = await request(
+		"server/discover",
+		{
+			_meta: { ...meta, "io.modelcontextprotocol/protocolVersion": requested },
+		},
+		{ "mcp-protocol-version": requested },
+	);
+	assert.equal(unsupported.status, 400);
+	assert.equal(unsupported.error.code, -32022);
+	assert.equal(unsupported.error.data.requested, requested);
+	assert.ok(unsupported.error.data.supported.includes(version));
+
+	// Mcp-Name can be encoded. Compare the decoded value, not just the raw header.
+	const encoded = "=?base64?cm9hbS5kb2NzLnJlYWQ=?=";
+	const guide = await request(
+		"tools/call",
+		{ name: "roam.docs.read", arguments: { doc: "pi:pi-roam", section: "Roles" } },
+		{ "mcp-name": encoded },
+	);
+	assert.equal(guide.status, 200);
+	assert.match(guide.result.structuredContent.text, /^## Roles/);
+	const mismatch = await request("tools/call", { name: "roam.session.list" }, { "mcp-name": encoded });
+	assert.equal(mismatch.error.code, -32020);
+
+	const create = { name: "roam.session.create", arguments: { workspace, name: "Never created" } };
+	const missing = await request("tools/call", { ...create, _meta: protocol });
+	assert.equal(missing.status, 400);
+	assert.equal(missing.error.code, -32602);
+	const failed = await request("tools/call", { ...create, arguments: { ...create.arguments, principal: "owner" } });
+	assert.equal(failed.result.isError, true);
+	assert.equal(failed.result.resultType, "complete");
+	const listed = await request("tools/call", { name: "roam.session.list" });
+	assert.equal(listed.result.resultType, "complete");
+	assert.equal(listed.result.structuredContent.total, 0);
+	assert.equal(listed.result.ttlMs, undefined);
+	const unknown = await request("unknown/method");
+	assert.equal(unknown.status, 404);
+	assert.equal(unknown.error.code, -32601);
+	assert.equal((await rpc("tools/list")).result.resultType, undefined);
+});
+
+test("a rate-limited write is refused before dispatch, independently of another person", async (t) => {
+	const first = await fixture(t);
+	const second = await connectTo(first.server, "second", "Second");
+	// Exercise the advertised burst and refill through MCP, independent of host speed.
+	let time = Math.floor(performance.now());
+	const clock = t.mock.method(performance, "now", () => time);
+	try {
+		for (let i = 0; i < 120; i++) await first.call("roam.person.self");
+		const write = { workspace: first.workspace, name: "Not queued" };
+		await assert.rejects(first.call("roam.session.create", write), /Call not started/);
+		assert.equal((await second.call("roam.person.self")).person, second.person);
+		time += 50;
+		assert.equal((await first.call("roam.session.list")).total, 0);
+	} finally {
+		clock.mock.restore();
+	}
 });
