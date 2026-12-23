@@ -2,7 +2,9 @@ name: Check
 
 on:
   push:
+    branches: ['**']
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -12,20 +14,39 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+          fetch-depth: 0
+      - name: Require a release tag on main matching the package version
+        if: github.ref_type == 'tag'
+        run: |
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+          test "$GITHUB_REF_NAME" = "v$(jq -er .version package.json)"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '26.15.1'
-          cache: npm
+          package-manager-cache: false
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
       - run: npm ci --ignore-scripts
       - run: npm run check
       - run: npm test
       - name: Check the packaged plugin and CLI
+        shell: bash
         run: |
           sandbox=$(mktemp -d)
           npm pack --silent --pack-destination "$sandbox"
-          npm install --prefix "$sandbox" --offline --ignore-scripts --cache "$sandbox/cache" "$sandbox"/*.tgz
+          mv "$sandbox"/*.tgz "$RUNNER_TEMP/prms.tgz"
+          npm install --prefix "$sandbox" --offline --ignore-scripts --cache "$sandbox/cache" "$RUNNER_TEMP/prms.tgz"
+          pkg="$sandbox/node_modules/pi-roam-mcp-server"
+          version=$(jq -er .version package.json)
+          test "$(jq -er .version "$pkg/package.json")" = "$version"
+          test "$(jq -er .version "$pkg/plugin.json")" = "$version"
           "$sandbox/node_modules/.bin/pi-roam-mcp-server" --help | grep -F 'Usage: pi-roam-mcp-server '
-          node_modules/.bin/pi-roam plugin check "$sandbox/node_modules/pi-roam-mcp-server"
+          node_modules/.bin/pi-roam plugin check "$pkg"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref_type == 'tag'
+        with:
+          path: ${{ runner.temp }}/prms.tgz
+          archive: false
+          if-no-files-found: error
