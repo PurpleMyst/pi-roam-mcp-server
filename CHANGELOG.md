@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.2.0] — Unreleased
+## [0.2.0]
 
 - **Breaking:** use `roam.<domain>.<operation>` tool names. [Migration table](docs/tools.md#migrate-from-01). Refresh tool discovery and update allowlists. No bearer change required.
 - Choose a model, location and sharing at session creation. Set project privacy and model defaults. List available models and configure an existing session without an agent turn.
