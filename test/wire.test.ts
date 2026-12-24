@@ -16,10 +16,19 @@ test("Roam MCP client discovers tools and events on classic and stateless protoc
 			assert.equal(init.protocolVersion, protocol === "auto" ? "2025-11-25" : STATELESS_PROTOCOL_VERSION);
 			const tools = await client.listTools();
 			for (const entry of tools) assert.match(entry.name, /^roam\.[a-z_]+\.[a-z_]+$/);
-			assert.ok(tools.find((t) => t.name === "roam.session.inspect")?.annotations?.readOnlyHint);
-			// A transcript hold can resume the session worker.
-			assert.equal(tools.find((t) => t.name === "roam.conversation.read")?.annotations?.readOnlyHint, false);
-			assert.equal(tools.find((t) => t.name === "roam.shell.exec")?.annotations?.readOnlyHint, false);
+			const hints = (name: string) => tools.find((t) => t.name === name)?.annotations;
+			assert.equal(tools[0].name, "roam.person.self");
+			assert.equal(tools.at(-1)?.name, "roam.shell.exec");
+			const change = tools.findIndex((t) => !t.annotations?.readOnlyHint);
+			assert.ok(tools.slice(change).every((t) => !t.annotations?.readOnlyHint));
+			assert.equal(hints("roam.docs.list")?.openWorldHint, false);
+			assert.equal(hints("roam.session.inspect")?.readOnlyHint, true);
+			assert.equal(hints("roam.workspace.rename")?.destructiveHint, false);
+			// A transcript hold can resume the session worker, but doesn't delete anything.
+			assert.equal(hints("roam.conversation.read")?.readOnlyHint, false);
+			assert.equal(hints("roam.conversation.read")?.destructiveHint, false);
+			assert.equal(hints("roam.shell.exec")?.destructiveHint, true);
+			assert.equal(hints("roam.shell.exec")?.openWorldHint, true);
 			const events = await client.request<{ events: Array<{ name: string }> }>("events/list", {});
 			assert.equal(events.events[0].name, "roam.session.updated");
 			const me = await client.callTool("roam.person.self", {});
@@ -34,7 +43,19 @@ test("Roam MCP client discovers tools and events on classic and stateless protoc
 		method: "tools/call",
 		params: { name: "roam.session.create", arguments: { workspace, name: "Do not execute" } },
 	};
-	assert.equal((await post(command)).status, 202);
+	const notice = await post(command);
+	assert.equal(notice.status, 202);
+	assert.equal(await notice.text(), "");
+	assert.doesNotMatch(notice.headers.get("content-type") ?? "", /html/);
+	const badNotice = await post(command, { "mcp-protocol-version": "2099-01-01" });
+	assert.equal(badNotice.status, 400);
+	assert.equal(await badNotice.text(), "");
+	assert.equal((await post(command, { "content-encoding": "gzip" })).status, 415);
+	for (const method of ["GET", "HEAD", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+		const rejected = await fetch(url, { method });
+		assert.equal(rejected.status, 405, method);
+		assert.equal(rejected.headers.get("allow"), "POST");
+	}
 	const headers = {
 		"mcp-protocol-version": STATELESS_PROTOCOL_VERSION,
 		"mcp-method": "tools/call",
@@ -81,6 +102,16 @@ test("stateless discovery, complete results and metadata checks work without an 
 		assert.equal(result.cacheScope, "private");
 		assert.equal(result.ttlMs, 0);
 	}
+	const classic = "2025-11-25";
+	const classicPing = await request(
+		"ping",
+		{ _meta: { "io.modelcontextprotocol/protocolVersion": classic } },
+		{ "mcp-protocol-version": classic },
+	);
+	assert.deepEqual(classicPing.result, {});
+	const badName = await request("tools/call", { name: 4 });
+	assert.equal(badName.status, 400);
+	assert.equal(badName.error.code, -32602);
 	const requested = "2099-01-01";
 	const unsupported = await request(
 		"server/discover",
@@ -113,6 +144,37 @@ test("stateless discovery, complete results and metadata checks work without an 
 	const failed = await request("tools/call", { ...create, arguments: { ...create.arguments, principal: "owner" } });
 	assert.equal(failed.result.isError, true);
 	assert.equal(failed.result.resultType, "complete");
+	// Invalid paths can contain attacker-controlled keys, delimiters or misleading oneOf expectations.
+	for (const [name, args, field] of [
+		[create.name, { ...create.arguments, location: { machine: "X", folder: "/tmp" } }, "/location/kind"],
+		[create.name, { ...create.arguments, model: { provider: "p", model: "m" } }, "/model/thinking"],
+		[
+			create.name,
+			{ ...create.arguments, location: { kind: "scratch", machine: "X", "LEAK/me: missing": "LEAK" } },
+			"/location (unknown field)",
+		],
+		[
+			"roam.document.edit",
+			{
+				document: "x",
+				edits: [
+					{ old: "x", new: "y" },
+					{ old: "x", new: 42 },
+				],
+			},
+			"/edits/1/new",
+		],
+		["roam.conversation.send", { session: "s", mode: "LEAK", text: "X", request_id: "abc" }, "/mode"],
+		["roam.conversation.send", { session: "s", text: "X", request_id: " abc" }, "/request_id"],
+		["roam.conversation.send", { session: "s", text: "X", request_id: "abc\n" }, "/request_id"],
+	] as const) {
+		const invalid = await request("tools/call", { name, arguments: args });
+		assert.equal(invalid.result.isError, true);
+		const message = invalid.result.content[0].text;
+		assert.ok(message.includes(field), message);
+		assert.doesNotMatch(message, /LEAK|queue|expected "/);
+	}
+	assert.doesNotMatch(failed.result.content[0].text, /principal|owner/);
 	const listed = await request("tools/call", { name: "roam.session.list" });
 	assert.equal(listed.result.resultType, "complete");
 	assert.equal(listed.result.structuredContent.total, 0);
@@ -130,10 +192,20 @@ test("a rate-limited write is refused before dispatch, independently of another 
 	let time = Math.floor(performance.now());
 	const clock = t.mock.method(performance, "now", () => time);
 	try {
-		for (let i = 0; i < 120; i++) await first.call("roam.person.self");
+		await first.rpc("events/list");
+		for (let i = 0; i < 119; i++) await first.call("roam.person.self");
+		const activity = () => control(first.server.dataDir, { action: "activity" });
+		const before = await activity();
 		const write = { workspace: first.workspace, name: "Not queued" };
 		await assert.rejects(first.call("roam.session.create", write), /Call not started/);
+		for (const method of ["events/list", "events/subscribe", "events/unsubscribe"]) {
+			const { error } = await first.rpc(method);
+			assert.equal(error.code, -32000);
+			assert.match(error.message, /Call not started/);
+		}
+		assert.deepEqual(await activity(), before);
 		assert.equal((await second.call("roam.person.self")).person, second.person);
+		assert.ok((await second.rpc("events/list")).result.events.length);
 		time += 50;
 		assert.equal((await first.call("roam.session.list")).total, 0);
 	} finally {

@@ -21,29 +21,33 @@ import { protocol } from "./protocol.ts";
 import { sessionTools } from "./sessions.ts";
 import { canRead, observer, streamTools } from "./stream.ts";
 import { type Call, type Persona, tool } from "./tools.ts";
+import { vcsTools } from "./vcs.ts";
 import { workshopTools } from "./workshop.ts";
 
 const path = roamMcp.route("mcp");
 
 export default defineFacet((host) => {
 	contribute(host, roamMcp.id("bridge"), (self) => {
-		const respond = protocol([
-			...workshopTools,
-			...decisionTools,
-			...docsTools,
-			...streamTools,
-			...sessionTools,
-			...lifecycleTools,
-			...modelTools(self),
-			...collabTools,
+		const catalog = [
 			tool({
 				name: "roam.person.self",
-				description: "Who am I? Get the authenticated person’s stable ID and current name.",
+				description: "Get my person ID and current display name.",
 				readOnly: true,
 				input: obj({}),
 				run: async (_, call) => call.who,
 			}),
-		]);
+			...docsTools,
+			...sessionTools,
+			...collabTools,
+			...modelTools(self),
+			...decisionTools,
+			...streamTools,
+			...lifecycleTools,
+			...vcsTools,
+			...workshopTools,
+		];
+		// Stable discovery order within each group. Transcript reads can resume work.
+		const respond = protocol(catalog.sort((a, b) => Number(!!b.readOnly) - Number(!!a.readOnly)));
 		const runtime = self.registry(ServerRuntime);
 		const people = self.get(People, {});
 		const bridge = self.open(
@@ -104,13 +108,16 @@ export default defineFacet((host) => {
 				() => peers.lookup(grant.token) === grant.who.person,
 			);
 		};
+		const methodNotAllowed: HttpRoute = async () => ({ kind: "error", status: 405, headers: { Allow: "POST" } });
+		const postOnly = { public: true, handler: methodNotAllowed } as const;
 		self.contribute(Http, {
 			routes: {
 				[`POST ${path}`]: post,
-				[`GET ${path}`]: {
-					public: true,
-					handler: async () => ({ kind: "error", status: 405, headers: { Allow: "POST" } }),
-				},
+				[`GET ${path}`]: postOnly,
+				[`PUT ${path}`]: postOnly,
+				[`PATCH ${path}`]: postOnly,
+				[`DELETE ${path}`]: postOnly,
+				[`OPTIONS ${path}`]: postOnly,
 			},
 		});
 	});

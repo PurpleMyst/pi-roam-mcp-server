@@ -60,26 +60,73 @@ async function catalog({ ctx, runtime }: Call, include: (plugin: string) => bool
 	return guides;
 }
 
+// Match the native Docs heading and first paragraph, not a list, code block or second heading.
+const block = /^\s*(#|[-*+]\s|\d+[.)]\s|\||>|```|~~~|<)|^ {4}/;
 function words(text: string, doc: string) {
-	const [heading, paragraph = ""] = text.trimStart().split(/\r?\n\s*\r?\n/, 2);
-	const title = heading?.match(/^# (.+)$/)?.[1]?.trim() || doc;
-	return { title, summary: paragraph.replace(/\s+/g, " ").slice(0, 600) };
+	const lines = text.split(/\r\n|\n|\r/);
+	let i = 0;
+	while (i < lines.length && !lines[i].trim()) i++;
+	const title = /^ {0,3}#[ \t]+(.*)$/
+		.exec(lines[i] ?? "")?.[1]
+		.replace(/(?:^|[ \t]+)#+[ \t]*$/, "")
+		.trim();
+	if (title) i++;
+	while (i < lines.length && !lines[i].trim()) i++;
+	const paragraph: string[] = [];
+	while (i < lines.length && lines[i].trim() && !block.test(lines[i])) paragraph.push(lines[i++].trim());
+	let summary = paragraph.join(" ");
+	if (summary.length > 600) {
+		const space = summary.lastIndexOf(" ", 599);
+		let end = space > 0 ? space : 599;
+		if ((summary.codePointAt(end - 1) ?? 0) > 0xffff) end--;
+		summary = `${summary.slice(0, end).trimEnd()}…`;
+	}
+	return { title: title || doc, summary };
+}
+
+// Re-resolve the allowlist and check each file on every call. Cache only derived metadata,
+// never caller contexts, unverified paths or the full Markdown body.
+type Cached = {
+	stat: Extract<FileStat, { kind: "file" }>;
+	about?: ReturnType<typeof words>;
+	sections?: ReturnType<typeof sections>;
+};
+const caches = new WeakMap<Call["runtime"], Map<string, Cached>>();
+async function metadata({ runtime }: Call, guide: Guide) {
+	const stat = await guide.stat();
+	if (stat.kind !== "file") return;
+	let cache = caches.get(runtime);
+	if (!cache) {
+		cache = new Map();
+		caches.set(runtime, cache);
+	}
+	const prior = cache.get(guide.doc);
+	if (prior && prior.stat.path === stat.path && prior.stat.size === stat.size && prior.stat.mtimeMs === stat.mtimeMs)
+		return prior;
+	const fresh: Cached = { stat };
+	cache.set(guide.doc, fresh);
+	return fresh;
 }
 
 async function list(call: Call, prefix?: string) {
 	const guides = await catalog(call, (name) => name.startsWith(prefix ?? ""));
 	const base: Array<{ doc: string; title: string; summary: string; whole: boolean; tokens: number }> = [];
 	const groups = new Map<string, typeof base>();
-	for (const guide of guides) {
-		const stat = await guide.stat();
-		if (stat.kind !== "file") continue;
-		let about = guide.words;
-		if (!about) {
+	// Native stat opens a file descriptor. Overlap small batches, not the whole catalog.
+	const files = [];
+	for (let i = 0; i < guides.length; i += 8)
+		files.push(...(await Promise.all(guides.slice(i, i + 8).map((guide) => metadata(call, guide)))));
+	for (const [i, guide] of guides.entries()) {
+		const cached = files[i];
+		if (!cached) continue;
+		if (!guide.words && !cached.about) {
 			const head = await guide.read(8192);
 			if (head.kind !== "text") continue;
-			about = words(head.text, guide.doc);
+			cached.about = words(head.text, guide.doc);
 		}
-		const row = { doc: guide.doc, ...about, whole: guide.whole, tokens: Math.ceil(stat.size / 3.5) };
+		const about = guide.words ?? cached.about;
+		if (!about) continue;
+		const row = { doc: guide.doc, ...about, whole: guide.whole, tokens: Math.ceil(cached.stat.size / 3.5) };
 		if (!guide.plugin) base.push(row);
 		else {
 			const docs = groups.get(guide.plugin) ?? [];
@@ -139,8 +186,7 @@ const id = str({ min: 1, max: MANIFEST_BOUNDS.name + 256 });
 export const docsTools = [
 	tool({
 		name: "roam.docs.list",
-		description:
-			"Find Pi Roam guides, references, built-in plugin docs and MCP help. Optional prefix filters plugins. Read a doc ID with roam.docs.read.",
+		description: "Find installed guides and MCP help. prefix filters plugins only. Pass doc ID to roam.docs.read.",
 		input: obj({ prefix: opt(id) }),
 		readOnly: true,
 		run: ({ prefix }, call) => list(call, prefix),
@@ -148,7 +194,7 @@ export const docsTools = [
 	tool({
 		name: "roam.docs.read",
 		description:
-			"Read installed Markdown by doc ID. Start pi:pi-roam; MCP: purplemyst.mcp:tools. For references get outline, then section by key or exact heading. Part 1 first (≤30,000 chars).",
+			"MCP: purplemyst.mcp:tools. Pi: pi:pi-roam (pi__* tools are worker-only). References: outline then section by key or heading. Parts ≤30,000 chars.",
 		input: obj({
 			doc: id,
 			section: opt(str({ min: 1, max: 1000 })),
@@ -167,13 +213,20 @@ export const docsTools = [
 			if (!guide) throw new ToolError("Unknown doc. Use an ID from roam.docs.list.");
 			if (!outline && !section && !guide.whole)
 				throw new ToolError("This reference requires a section. Use outline: true for keys.");
-			const read = await guide.read();
-			if (read.kind !== "text") throw new ToolError("Doc unavailable. Check roam.docs.list.");
-			const title = guide.words?.title ?? words(read.text.slice(0, 8192), doc).title;
-			let text = read.text;
+			const cached = await metadata(call, guide);
+			if (!cached) throw new ToolError("Doc unavailable. Check roam.docs.list.");
+			let text = "";
+			if (!outline || !cached.sections) {
+				const read = await guide.read();
+				if (read.kind !== "text") throw new ToolError("Doc unavailable. Check roam.docs.list.");
+				text = read.text;
+			}
+			cached.about ??= guide.words ?? words(text.slice(0, 8192), doc);
+			const title = guide.words?.title ?? cached.about.title;
 			let key: string | undefined;
 			if (outline || section) {
-				const rows = sections(text, guide.whole);
+				cached.sections ??= sections(text, guide.whole);
+				const rows = cached.sections;
 				if (outline) {
 					const size = 64;
 					const pages = Math.max(1, Math.ceil(rows.length / size));

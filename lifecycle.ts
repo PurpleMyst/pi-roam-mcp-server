@@ -13,6 +13,7 @@ import {
 	uuidv7,
 	Workspace,
 	type WorkspaceId,
+	withAbortSignal,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { type Call, checked, type Tool, ToolError, tool, workspaceId } from "./tools.ts";
@@ -33,13 +34,16 @@ async function archivedPage(ctx: Call["ctx"], workspace: WorkspaceId, after: num
 	// Each call grows its own live window. ArchivedList itself admits present and inert scopes.
 	const list = await ctx.get(ArchivedList, { workspace, screen: uuidv7() });
 	const end = Math.min(after + pageSize, windowLimit);
-	const followed = await list.list.watch(ctx);
+	// A concurrent restore can make more() a no-op. Bound the whole live window, not each page.
+	const deadline = AbortSignal.timeout(10_000);
+	const reading = withAbortSignal(deadline, ctx);
+	const followed = await list.list.watch(reading);
 	try {
 		let page = list.list.value;
 		while (page.moreAfter && page.rows.length < end) {
-			const before = page;
-			await list.more(ctx);
-			page = await until(list.list, (value) => value !== before, ctx);
+			const before = page.rows.length;
+			await list.more(reading);
+			page = await until(list.list, (value) => !value.moreAfter || value.rows.length > before, reading);
 		}
 		if (list.state.value.kind !== "live") throw new ToolError(unavailable);
 		const more = page.moreAfter || page.rows.length > end;
@@ -53,6 +57,9 @@ async function archivedPage(ctx: Call["ctx"], workspace: WorkspaceId, after: num
 			})),
 			...(more && (end < windowLimit ? { next: end } : { truncated: true })),
 		};
+	} catch (error) {
+		if (deadline.aborted) throw new ToolError("Archive listing changed or timed out. List again.");
+		throw error;
 	} finally {
 		await followed.stop();
 	}
@@ -145,6 +152,7 @@ export const lifecycleTools: Tool[] = [
 	}),
 	tool({
 		name: "roam.workspace.archive",
+		openWorld: true,
 		destructive: true,
 		description:
 			"Archive a workspace or session and its live subtree. Freezes work and closes requests. Check state before retrying.",
@@ -153,6 +161,7 @@ export const lifecycleTools: Tool[] = [
 	}),
 	tool({
 		name: "roam.workspace.restore",
+		openWorld: true,
 		destructive: true,
 		description:
 			"Restore a workspace or session and what was archived with it. Work may resume; requests stay closed.",

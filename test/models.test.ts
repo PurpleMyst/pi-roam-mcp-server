@@ -43,6 +43,12 @@ test("list new-session chat models by provider and exact ID, without login data 
 	assert.deepEqual((await list({ query: "faux-1" })).models, first.models);
 	assert.deepEqual((await list({ query: "tea THI" })).models, next.models);
 	assert.deepEqual((await list({ query: "classifier" })).models, []);
+	const reasoning = await list({ reasoning: true, limit: 1 });
+	assert.deepEqual(reasoning.models, next.models);
+	assert.equal(reasoning.total, 1);
+	assert.equal(reasoning.next_offset, undefined);
+	assert.deepEqual((await list({ reasoning: false })).models, first.models);
+	assert.deepEqual((await list({ reasoning: false, query: "thinking" })).models, []);
 	await store.remove({ workspace, thing: provider }, ctx);
 	assert.deepEqual(await list(), empty);
 
@@ -50,6 +56,7 @@ test("list new-session chat models by provider and exact ID, without login data 
 		{},
 		{ workspace, agents: "own" },
 		{ workspace, query: 3 },
+		{ workspace, reasoning: "true" },
 		{ workspace, offset: -1 },
 		{ workspace, limit: 101 },
 	]) {

@@ -32,7 +32,12 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { type Call, checked, nativeKey, requestKey, type Tool, ToolError, tool, workspaceId } from "./tools.ts";
 
-const requestId = str<RequestId>({ min: 1, max: 256 });
+const placeId = described(workspaceId, "Workspace or session ID.");
+const requestId = described(
+	str<RequestId>({ min: 1, max: 256 }),
+	"Request ID from roam.request.list or roam.request.ask.",
+);
+const nonBlank = str({ min: 1, max: 4000, pattern: "\\S" });
 const card = obj({ request: requestId, toolCall: str({ min: 1, max: 400 }) });
 type At = { session: SessionId; conversation: string; entry: string };
 
@@ -40,9 +45,17 @@ type At = { session: SessionId; conversation: string; entry: string };
 async function namedPeople(ctx: Call["ctx"], workspace: WorkspaceId) {
 	const share = await ctx.get(ShareList, { workspace, thing: NO_THING });
 	const { rows } = await until(share.list, () => true, ctx);
-	return rows.flatMap(({ party, unnamed, name, role }) =>
-		party.kind === "person" && !unnamed && name.trim() ? [{ person: party.person, name, role }] : [],
-	);
+	return rows.flatMap(({ party, unnamed, name, role, owner, elevation }) => {
+		if (party.kind !== "person" || unnamed || !name.trim()) return [];
+		// Describe the role without introducing another party (the elevation's setter).
+		const info = elevation && {
+			from: elevation.from,
+			until: elevation.until,
+			decides: elevation.decides,
+			under: elevation.under,
+		};
+		return [{ person: party.person, name, role, owner, elevation: info }];
+	});
 }
 
 async function read(ctx: Call["ctx"], request: RequestId) {
@@ -57,7 +70,7 @@ function waiting(view: RequestView) {
 	return view.canAnswer && !view.youAnswered && view.expiresAt > epochNow();
 }
 
-/** For committed pi.things.request entries only. Undefined asks the stream for one retry, never a notification. */
+/** For committed pi.things.request entries only. Undefined asks the stream for a later retry, never a notification. */
 export async function needsAttention(ctx: Call["ctx"], at: At, data: unknown): Promise<boolean | undefined> {
 	if (checkValue(card, data) !== undefined) return false;
 	const { request, toolCall } = data as Static<typeof card>;
@@ -101,7 +114,7 @@ function clipped(text: string, limit: number) {
 	return text;
 }
 
-function summary(view: RequestView) {
+function summary(view: RequestView, form: ReturnType<typeof question>) {
 	const { request, type, workspace, place, asker, outcome, conversation } = view;
 	const actionable = waiting(view);
 	return {
@@ -116,8 +129,34 @@ function summary(view: RequestView) {
 		...(outcome && { closed_at: outcome.at }),
 		replied: view.youAnswered,
 		waiting_for_you: actionable,
-		can_answer: actionable && question(view) !== undefined,
+		can_answer: actionable && form !== undefined,
+		can_withdraw: view.canWithdraw && form !== undefined,
+		// The native form bounds the question and all choices; never clip an exact answer.
+		...(form && { question: form.question, choices: form.choices }),
 		...(conversation && { session: conversation.session, conversation: conversation.key, entry: conversation.entry }),
+	};
+}
+
+// RequestView alone applies the reader's tally policy. A decline appears as a null answer.
+function questionAnswers(rows: RequestView["answers"]) {
+	return rows?.filter(({ answer }) => answer === null || checkValue(Question.answer, answer) === undefined);
+}
+
+function questionReplies({ yourAnswer, answers, outcome }: RequestView) {
+	return {
+		answers: questionAnswers(answers),
+		...(checkValue(Question.answer, yourAnswer) === undefined && { your_answer: yourAnswer }),
+		...(outcome?.kind === "resolved" &&
+			checkValue(Question.answer, outcome.result) === undefined && { answer: outcome.result }),
+		// Unlike the current tally, these names are snapshots from settlement.
+		...((outcome?.kind === "resolved" || outcome?.kind === "expired") && {
+			outcome_answers: questionAnswers(outcome.answers),
+		}),
+		...(outcome?.kind === "declined" && {
+			decline_reason: outcome.why,
+			declined_by: outcome.by,
+			declined_by_name: outcome.name,
+		}),
 	};
 }
 
@@ -143,10 +182,10 @@ async function reply(ctx: Call["ctx"], request: RequestId, response: { text: str
 export const decisionTools: Tool[] = [
 	tool({
 		name: "roam.person.list",
-		description: "List visible people and roles in a workspace or session. Excludes groups. Not everyone can answer.",
+		description: "List visible people, roles, owner status and elevations. Excludes groups. Not everyone can answer.",
 		readOnly: true,
 		input: obj({
-			workspace: workspaceId,
+			workspace: placeId,
 			query: opt(described(str({ max: QUERY_MAX }), "Match name words by prefix, ignoring case and accents.")),
 			offset: opt(described(int({ min: 0, max: Number.MAX_SAFE_INTEGER }), "Pass next_offset to continue.")),
 			limit: opt(described(int({ min: 1, max: 100 }), "Maximum results (default 25).")),
@@ -167,16 +206,16 @@ export const decisionTools: Tool[] = [
 		name: "roam.request.ask",
 		description:
 			"Send a Question to listed people. First reply settles it. Retry only with identical arguments and request_id.",
-		destructive: true,
+		destructive: false,
 		input: obj({
-			workspace: workspaceId,
+			workspace: placeId,
 			to: described(
 				arr(str<PersonId>({ min: 1, max: 200 }), { min: 1, max: 20 }),
-				"Distinct person IDs from roam.person.list here. Participant or higher required.",
+				"Distinct IDs from roam.person.list here. Participant or higher. Roam may require asking an owner separately.",
 			),
 			question: QuestionFields.question,
 			choices: QuestionFields.choices,
-			why: str({ min: 1, max: 4000, pattern: "\\S" }),
+			why: described(nonBlank, "Reason shown to recipients."),
 			request_id: requestKey,
 		}),
 		async run({ workspace, to, question, choices, why, request_id }, { ctx }) {
@@ -189,20 +228,23 @@ export const decisionTools: Tool[] = [
 			const place = await checked(ctx.get(Workspace, { workspace }), refusal);
 			// Do not let guessed IDs probe membership of a group. Roam checks eligibility at commit.
 			const people = await checked(namedPeople(ctx, workspace), refusal);
-			const visible = new Set(people.map(({ person }) => person));
+			const visible = new Map(people.map(({ person, owner }) => [person, owner]));
 			if (!place.raise || to.some((person) => !visible.has(person))) throw new ToolError(refusal);
+			// Share always shows an owner as Admin. Only Roam knows if they also qualify without that automatic row.
+			const withOwner = to.length > 1 && to.some((person) => visible.get(person));
 			// A retained key is scoped by workspace, asker and type. Never forward the raw outcome on retry.
 			const input = { question, ...(choices && { choices }) };
 			const { request, status } = await checked(
 				place.raise({ type: Question.name, input, why, to, key: nativeKey(request_id) }, ctx),
-				refusal,
+				withOwner ? `${refusal} Roam may require asking an owner separately.` : refusal,
 			);
 			return { request, status: status === "open" ? status : status.kind };
 		},
 	}),
 	tool({
 		name: "roam.request.list",
-		description: "List your Inbox requests, newest first. Pass next as after in the same section.",
+		description:
+			"List your Inbox, newest first, including Questions and exact choices. Check can_answer before replying.",
 		readOnly: true,
 		input: obj({
 			section: opt(
@@ -211,18 +253,21 @@ export const decisionTools: Tool[] = [
 					"Waiting for your reply (default), all open including observed, or settled history.",
 				),
 			),
-			after: opt(requestId),
-			limit: opt(int({ min: 1, max: 100 })),
+			after: opt(described(requestId, "Pass next from the same section.")),
+			limit: opt(described(int({ min: 1, max: 100 }), "Maximum results (default 20).")),
 		}),
 		async run({ section = "waiting", after, limit = 20 }, { ctx }) {
-			const inbox = await ctx.get(RequestInbox, {});
+			const refusal = "Inbox unavailable. Check access and pass next as after only within the same section.";
+			const inbox = await checked(ctx.get(RequestInbox, {}), refusal);
 			const page = { limit, ...(after !== undefined && { after }) };
-			const { rows, next } =
+			const { rows, next } = await checked(
 				section === "waiting"
-					? await inbox.actionablePage(page, ctx)
-					: await inbox.page({ ...page, closed: section === "history" }, ctx);
+					? inbox.actionablePage(page, ctx)
+					: inbox.page({ ...page, closed: section === "history" }, ctx),
+				refusal,
+			);
 			const requests = rows.map((view) => ({
-				...summary(view),
+				...summary(view, question(view)),
 				preview: clipped(view.description, 300),
 			}));
 			return { section, requests, ...(next && { next }) };
@@ -230,23 +275,21 @@ export const decisionTools: Tool[] = [
 	}),
 	tool({
 		name: "roam.request.read",
-		description: "Read a request, choices and outcome. Check can_answer before replying. Review other forms in Roam.",
+		description: "Read a request, tally and outcome. Check can_answer or can_withdraw. Review non-Questions in Roam.",
 		readOnly: true,
 		input: obj({ request: requestId }),
 		async run({ request }, { ctx }) {
 			const { view } = await read(ctx, request);
 			const form = question(view);
-			const { outcome } = view;
 			return {
-				...summary(view),
+				...summary(view, form),
 				why: view.why,
-				...(form
-					? { question: form.question, choices: form.choices }
-					: { description: clipped(view.description, 4000) }),
-				...(form &&
-					outcome?.kind === "resolved" &&
-					checkValue(Question.answer, outcome.result) === undefined && { answer: outcome.result }),
-				...(form && outcome?.kind === "declined" && { decline_reason: outcome.why }),
+				eligible: view.eligible,
+				answered: view.answered,
+				declined: view.declined,
+				you_declined: view.youDeclined,
+				...(view.outcome?.kind === "closed" && { closed_reason: view.outcome.why }),
+				...(form ? questionReplies(view) : { description: clipped(view.description, 4000) }),
 			};
 		},
 	}),
@@ -255,14 +298,31 @@ export const decisionTools: Tool[] = [
 		description:
 			"Answer a waiting Question. Use an exact choice if offered. First reply settles it and may resume the asking agent with your answer in the transcript.",
 		destructive: true,
-		input: obj({ request: requestId, text: str({ min: 1, max: 4000 }) }),
+		openWorld: true,
+		input: obj({ request: requestId, text: nonBlank }),
 		run: ({ request, text }, { ctx }) => reply(ctx, request, { text }),
 	}),
 	tool({
 		name: "roam.request.decline",
 		description: "Decline a waiting Question. First reply settles it and may resume the asking agent.",
 		destructive: true,
+		openWorld: true,
 		input: obj({ request: requestId, why: opt(str({ max: 4000 })) }),
 		run: ({ request, why }, { ctx }) => reply(ctx, request, why === undefined ? {} : { why }),
+	}),
+	tool({
+		name: "roam.request.withdraw",
+		description: "Close an open Question you asked. Check can_withdraw first. A racing reply may settle it instead.",
+		destructive: true,
+		input: obj({ request: requestId }),
+		async run({ request }, { ctx }) {
+			const { held, view } = await read(ctx, request);
+			const asker = withTicks(held, "ask");
+			if (!asker || !view.canWithdraw || !question(view))
+				throw new ToolError("Cannot withdraw. Only an open Question you asked can be withdrawn here.");
+			// Roam rechecks the asker and may return an already settled outcome. Report only its status.
+			const outcome = await checked(asker.withdraw({}, ctx), "Cannot withdraw. Refresh with roam.request.read.");
+			return { request, status: outcome.kind };
+		},
 	}),
 ];

@@ -2,12 +2,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { BACKGROUND_CONTEXT as ctx, sessionOf, until } from "@earendil-works/pi-roam/v1";
+import {
+	AssistantEntry,
+	constant,
+	BACKGROUND_CONTEXT as ctx,
+	forbidden,
+	Request,
+	ResetEntry,
+	sessionOf,
+	until,
+} from "@earendil-works/pi-roam/v1";
+import { inputDraft } from "@earendil-works/pi-roam/v1/harness";
 import { callerKey, ServerRuntime, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, ids, testModelProvider, within } from "@earendil-works/pi-roam/v1/testing";
 import type { ConversationView, LiveState } from "@earendil-works/pi-roam/v1/worker";
-import { canRead, observer } from "../stream.ts";
+import { canRead, observer, streamTools } from "../stream.ts";
+import type { Call } from "../tools.ts";
 import { fixture } from "./pi.ts";
 
 test("search, reads and notifications use the caller's live Read and never return tool traces", async (t) => {
@@ -30,6 +41,9 @@ test("search, reads and notifications use the caller's live Read and never retur
 	const who = { person, name: "Reviewer" };
 	const runtime = (await server.host.registry(ServerRuntime, ctx)).value;
 	assert.equal(await canRead(runtime, who, session), true);
+	for (const corrupt of ["{", "{}", '{"conversation":"1","entry":-10,"state":"idle"}']) {
+		assert.equal(await observer(runtime)(who, session, corrupt), null);
+	}
 	assert.equal((await server.workers(ctx))[session], undefined);
 	const initial = await call("roam.conversation.read", { session });
 	const target = { session, conversation: initial.conversation };
@@ -79,6 +93,14 @@ test("search, reads and notifications use the caller's live Read and never retur
 		assert.equal(jump.not_displayed, true);
 		assert.deepEqual(jump.entries, []);
 		assert.doesNotMatch(JSON.stringify(jump), /Private tool data|no_such_tool/);
+		if (entry === String(toolCall.id)) {
+			assert.equal(jump.more, true);
+			assert.deepEqual((await call("roam.conversation.read", { ...target, cursor: jump.older })).entries, [
+				chat,
+				input,
+			]);
+			assert.deepEqual((await call("roam.conversation.read", { ...target, cursor: jump.cursor })).entries, [reply]);
+		}
 	}
 
 	// The native index catches up asynchronously. Each result is itself an exact read, never a snippet.
@@ -88,12 +110,16 @@ test("search, reads and notifications use the caller's live Read and never retur
 		await delay(25);
 		found = await search();
 	}
-	const hit = found.hits.find((h: { entry: string }) => h.entry === input.entry);
+	const hit = { ...target, entry: input.entry };
+	const place = { session_name: "Native transcript", path: ["Global"] };
 	assert.equal(found.hits.length, 2);
-	assert.deepEqual(hit, { ...target, entry: input.entry });
+	assert.deepEqual(
+		found.hits.find((h: { entry: string }) => h.entry === input.entry),
+		{ ...hit, ...place, role: "user", message_at: input.at },
+	);
 	assert.deepEqual(
 		found.hits.find((h: { entry: string }) => h.entry === reply.entry),
-		{ ...target, entry: reply.entry },
+		{ ...target, entry: reply.entry, ...place, role: "assistant", message_at: reply.at },
 	);
 	assert.equal((await call("roam.conversation.search", { query: "Neptune", limit: 1 })).hits.length, 1);
 	assert.deepEqual(await call("roam.conversation.search", { query: "Private tool data" }), { hits: [] });
@@ -207,6 +233,26 @@ test("a durable cursor bridges more than a native view, then reports a failed ru
 	const last = await call("roam.conversation.read", { session, cursor: first.cursor });
 	assert.equal(first.more, true);
 	assert.equal(last.state, "failed");
+	const failure = await server.host.root(
+		async (root) => {
+			const access = await root.get(SessionAccess, { session, callerKey: callerKey(owner) });
+			const agent = await root.get(AgentKind.contract, {
+				workspace: session,
+				thing: access.answer.value!.agentThing,
+			});
+			await until(
+				agent.conversations,
+				({ rows }) => rows.some(({ run }) => run.kind === "failed"),
+				within("failure reported", root),
+			);
+			return call("roam.session.inspect", { session });
+		},
+		ctx,
+		{ principal: owner },
+	);
+	assert.equal(failure.status, "failed");
+	assert.equal(failure.reason, "no_model");
+	assert.match(failure.detail, /no model/i);
 	const rows = [...first.entries, ...last.entries];
 	assert.deepEqual(
 		rows.map((row) => row.text),
@@ -282,4 +328,162 @@ test("malformed reads and cross-session cursors cannot wake workers; the text bu
 	const last = await call("roam.conversation.read", { session, cursor: first.cursor });
 	assert.equal(last.more, false);
 	assert.equal(last.entries[0].text, `b${large}`);
+});
+
+// A worker view at specific commit boundaries, including Things acknowledgement lag and
+// assistant stop reasons that testModelProvider's text/tool-call script cannot produce.
+function replay() {
+	const who = { person: ids.person("peer"), name: "Reviewer" };
+	const principal = { kind: "person", ...who } as const;
+	const session = ids.session("session");
+	const conversation = ids.conversation("1");
+	const view = { conversation, entries: [] as unknown[], docs: { "pi.live": {} as LiveState } };
+	const link = { session, key: conversation, toolCall: "private-call", entry: undefined as string | undefined };
+	const context = {
+		principal,
+		async get(type: unknown) {
+			if (type === SessionAccess) return { answer: constant({ agentThing: "thing", ticks: ["read"] }) };
+			if (type === AgentKind.contract) return { main: constant(view.conversation), granted: new Set(["read"]) };
+			if (type === AgentConversation)
+				return { view: { value: view }, granted: new Set(["read"]), state: constant({ kind: "live" }) };
+			if (type === Request)
+				return {
+					async read({ at }: { at?: { entry: string } }) {
+						if (at && at.entry !== link.entry) throw forbidden("pending");
+						return { conversation: link, canAnswer: true, expiresAt: Number.MAX_SAFE_INTEGER };
+					},
+				};
+			throw new Error("Unexpected hold");
+		},
+	} as unknown as Call["ctx"];
+	const runtime = { host: { root: (run: (ctx: Call["ctx"]) => unknown) => run(context) } } as unknown as ServerRuntime;
+	const read = streamTools.find(({ name }) => name === "roam.conversation.read")!;
+	return {
+		view,
+		link,
+		principal,
+		read: () =>
+			read.run({ session }, { ctx: context, runtime, who }) as Promise<{ entries: Record<string, unknown>[] }>,
+		observe: async (cursor?: string) => {
+			const page = await observer(runtime)(who, session, cursor);
+			assert.ok(page);
+			return page;
+		},
+	};
+}
+
+test("a delayed card waits across polls, gives one attention pulse, and cannot block later entries forever", async () => {
+	const { view, link, observe } = replay();
+	const initial = await observe();
+	const card = { kind: "pi.things.request", data: { request: "r", toolCall: link.toolCall } };
+	view.entries.push(
+		{ id: 1, ...card },
+		{
+			id: 2,
+			kind: AssistantEntry.kind,
+			model: [{ role: "assistant", stopReason: "stop", timestamp: 2, content: [{ type: "text", text: "done" }] }],
+		},
+	);
+	let page = initial;
+	for (let i = 0; i < 3; i++) {
+		page = await observe(page.cursor);
+		assert.ok(!page.more, "ack waits must not trigger immediate catch-up");
+		assert.deepEqual(page.updates, []);
+	}
+	link.entry = "1";
+	page = await observe(page.cursor);
+	assert.deepEqual(
+		page.updates.map((p) => p.reason),
+		["attention", "working", "answer", "idle"],
+	);
+	assert.deepEqual((await observe(page.cursor)).updates, []);
+	link.entry = undefined;
+	page = initial;
+	for (let i = 0; i < 12 && !page.updates.length; i++) page = await observe(page.cursor);
+	assert.deepEqual(
+		page.updates.map((p) => p.reason),
+		["working", "answer", "idle"],
+	);
+});
+
+test("a main switch signals the new conversation without replaying either history", async () => {
+	const { view, observe } = replay();
+	const entry = (id: number) => ({
+		id,
+		kind: AssistantEntry.kind,
+		model: [{ role: "assistant", stopReason: "stop", timestamp: id, content: [{ type: "text", text: "old" }] }],
+	});
+	view.entries = [entry(10)];
+	let page = await observe();
+	for (const [main, id] of [
+		["2", 3],
+		["1", 10],
+	] as const) {
+		view.conversation = ids.conversation(main);
+		view.entries = [entry(id)];
+		page = await observe(page.cursor);
+		assert.deepEqual(
+			page.updates.map((p) => [p.conversation, p.reason]),
+			[[main, "idle"]],
+		);
+		assert.deepEqual((await observe(page.cursor)).updates, []);
+	}
+});
+
+test("transcript markers preserve boundaries and omit private payloads, even on an incomplete answer", async (t) => {
+	const { view, read, principal, observe } = replay();
+	const input = inputDraft(principal, "", []);
+	const image = { type: "image", ref: { kind: "entry", entry: 1, message: 0, part: 1 }, mimeType: "private-image" };
+	const assistant = (id: number, stopReason: string) => ({
+		id,
+		kind: AssistantEntry.kind,
+		model: [
+			{
+				role: "assistant",
+				timestamp: 50,
+				stopReason,
+				content: [
+					{ type: "thinking", thinking: "private-thinking" },
+					{ type: "text", text: stopReason === "length" ? "partial" : "private-draft" },
+				],
+				errorMessage: `diagnosis${"!".repeat(800)}private-tail`,
+			},
+		],
+	});
+	view.entries.push(
+		{ id: 1, ...input.entry, model: [{ role: "user", timestamp: 1, content: [...input.content, image] }] },
+		{ id: 2, kind: "pi.things.request", data: { request: "r", toolCall: "private-call" } },
+		{ id: 3, kind: "pi.things.reply", data: { request: "r", answer: { text: "private-answer" } } },
+		{ id: 4, kind: ResetEntry.kind, data: { summary: "private-context" } },
+		assistant(5, "aborted"),
+	);
+	const baseline = await observe();
+	view.entries.push(assistant(6, "length"), assistant(7, "error"));
+	const { entries } = await read();
+	assert.deepEqual(
+		entries.map((row) => row.kind),
+		["message", "request", "reply", "reset", "aborted", "answer", "error"],
+	);
+	assert.equal(entries[0].text, "[image]");
+	assert.equal(entries[1].request, "r");
+	assert.equal(entries[2].request, "r");
+	assert.equal(entries[5].text, "partial");
+	assert.equal(entries[5].truncated, true);
+	const detail = entries[6].error_message;
+	assert.ok(typeof detail === "string" && detail.length <= 500);
+	assert.match(detail, /^diagnosis/);
+	assert.doesNotMatch(JSON.stringify(entries), /private-|mimeType|toolCall|thinking/);
+	// A failed attempt can already be retrying at the same entry in the same millisecond.
+	t.mock.method(Date, "now", () => 50);
+	view.docs["pi.live"] = { run: { first: ids.entry(7) } } as LiveState;
+	const page = await observe(baseline.cursor);
+	assert.deepEqual(
+		page.updates.map((p) => p.reason),
+		["working", "answer", "idle", "working", "failed", "working"],
+	);
+	assert.equal(new Set(page.updates.map((p) => p.id)).size, page.updates.length);
+	const sensitive = assistant(8, "error");
+	sensitive.model[0].errorMessage = "Unauthorized: Bearer private-sample";
+	view.entries.push(sensitive);
+	assert.equal((await read()).entries.at(-1)?.error_message, "[redacted]");
 });

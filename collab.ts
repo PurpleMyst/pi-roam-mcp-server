@@ -2,6 +2,7 @@ import {
 	bool,
 	compareNames,
 	described,
+	idOf,
 	int,
 	type KindName,
 	Locate,
@@ -20,6 +21,7 @@ import {
 	until,
 	Workspace,
 	type WorkspaceId,
+	withAbortSignal,
 	withTicks,
 	wordsOf,
 } from "@earendil-works/pi-roam/v1";
@@ -32,8 +34,14 @@ import {
 	DocumentKind,
 	DocumentMarkdown,
 } from "@earendil-works/pi-roam/v1/markdown-documents";
-import { LocationChoiceInputOrNull, ModelChoiceOrNull, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { type Call, checked, nameField, type Tool, ToolError, tool, workspaceId } from "./tools.ts";
+import {
+	LocationChoiceInputOrNull,
+	ModelChoiceOrNull,
+	SessionDefaultsKind,
+	SessionWorkspace,
+} from "@earendil-works/pi-roam/v1/sessions";
+import { displayName, openSession } from "./sessions.ts";
+import { type Call, checked, nameField, type Tool, ToolError, textPage, tool, workspaceId } from "./tools.ts";
 
 const target = {
 	document: str<DocumentId>({ min: 1, max: 200 }),
@@ -86,57 +94,109 @@ async function openDocument<T extends "read" | "write">(
 	return document;
 }
 
-// Count Unicode code points without allocating an array for the whole live text.
-function documentPage(text: string, offset: number, limit: number) {
-	let start = 0;
-	let end = 0;
-	let index = 0;
-	for (const point of text) {
-		if (index === offset + limit) return { markdown: text.slice(start, end), next_offset: index };
-		end += point.length;
-		if (index < offset) start = end;
-		index++;
-	}
-	return { markdown: text.slice(start) };
+// Match Roam's caller-visible picker, not the privileged server-side make path.
+// Projects always have fixed local defaults. If hidden, never substitute an ancestor.
+async function defaultsHere(ctx: Call["ctx"], workspace: WorkspaceId, kind: KindName) {
+	const from = kind === Project.name ? "here" : "";
+	const list = await ctx.get(ThingsList, { workspace, kind: SessionDefaultsKind.name, from });
+	const { rows } = await until(list.list, () => true, ctx);
+	const row = rows.findLast((candidate) => !candidate.hidden);
+	if (!row?.available || !row.letIn || !row.ticks.includes("read")) return null;
+	const thing = idOf(SessionDefaultsKind, row);
+	if (!thing) return null;
+	const held = withTicks(await ctx.get(SessionDefaultsKind.contract, { workspace, thing }), "read");
+	if (!held) return null;
+	const { model, location, shared } = held.defaults.value;
+	return { workspace: row.from ?? workspace, model, location, shared };
 }
+
+async function inspect(ctx: Call["ctx"], workspace: WorkspaceId) {
+	const here = await ctx.get(Workspace, { workspace });
+	const { info, granted } = here;
+	if (!info.value.present) throw new ToolError(NO_WORKSPACE);
+	const defaults =
+		info.value.kind === SessionWorkspace.name ? undefined : await defaultsHere(ctx, workspace, info.value.kind);
+	if (here.state.value.kind !== "live" || !info.value.present) throw new ToolError(NO_WORKSPACE);
+	const { kind, parent, private: personal } = info.value;
+	return {
+		workspace,
+		name: displayName(info.value),
+		kind,
+		parent,
+		private: personal,
+		makes: here.makes?.value ?? [],
+		can: {
+			rename: granted.has("rename"),
+			move: granted.has("move"),
+			share: granted.has("share"),
+			make: granted.has("make"),
+			request: granted.has("request"),
+		},
+		defaults,
+	};
+}
+
+const modelField = described(
+	ModelChoiceOrNull,
+	"From roam.model.list: {provider, model, thinking}; thinking required. null = no model.",
+);
+const markdownField = described(DocumentMarkdown, "Live Markdown, ≤2 MiB UTF-8.");
 
 export const collabTools: Tool[] = [
 	tool({
+		name: "roam.workspace.inspect",
+		description: "Inspect workspace, parent, privacy, allowed kinds, ticks and readable session defaults. No worker.",
+		input: obj({ workspace: workspaceId }),
+		readOnly: true,
+		run: ({ workspace }, { ctx }) => checked(inspect(ctx, workspace), NO_WORKSPACE),
+	}),
+	tool({
 		name: "roam.session.create",
+		openWorld: true,
 		destructive: false,
 		description:
-			"Create a session without starting a turn. Omit choices to inherit. shared=false makes it private. Inspect before sending. Never replay a create.",
+			"Create without a turn; omit settings to inherit. shared=false makes private. Returns session and main conversation (null: inspect). Never replay.",
 		input: obj({
 			workspace: workspaceId,
 			name: nameField,
-			model: opt(described(ModelChoiceOrNull, "From roam.model.list at the parent; null selects no model.")),
+			model: opt(modelField),
 			location: opt(
 				described(
 					LocationChoiceInputOrNull,
-					"Existing folder or fresh scratch on a machine; null requests scratch on This device.",
+					"{kind:'folder', location:{machine, folder}} or {kind:'scratch', machine}. null = scratch on This device.",
 				),
 			),
 			shared: opt(bool()),
 		}),
-		async run({ workspace, name, ...input }, { ctx }) {
+		async run({ workspace, name, ...input }, { ctx, runtime }) {
 			const place = await maker(ctx, workspace, SessionWorkspace);
 			const made = await checked(
 				place.makeWorkspace({ kind: SessionWorkspace.name, name: name.trim(), input }, ctx),
 				"Session refused. Check the parent, offered model, machine access and folder.",
 			);
-			return { session: sessionOf(made.workspace) };
+			const session = sessionOf(made.workspace);
+			// Creation has committed. An optional read may not turn a success into an apparent failure.
+			const conversation = await runtime.host
+				.root(
+					async (root) => (await openSession(root, session))?.main ?? null,
+					withAbortSignal(AbortSignal.timeout(300), ctx),
+					{ principal: ctx.principal },
+				)
+				.catch(() => null);
+			return { session, conversation };
 		},
 	}),
 	tool({
 		name: "roam.project.create",
+		openWorld: true,
 		description:
 			"Create a project in an existing folder. Omit machine for This device, model to inherit. private applies to the project. Never replay a create.",
 		input: obj({
 			workspace: workspaceId,
 			name: nameField,
-			folder: TypedPath,
-			machine: opt(MachineId),
-			model: opt(ModelChoiceOrNull),
+			folder: described(TypedPath, "Existing absolute folder on the selected machine."),
+			machine: opt(described(MachineId, "Machine thing ID; use roam.thing.list with inherited:true.")),
+			model: opt(modelField),
 			private: opt(bool()),
 		}),
 		destructive: false,
@@ -151,7 +211,7 @@ export const collabTools: Tool[] = [
 	tool({
 		name: "roam.thing.list",
 		description:
-			"List visible things (machines, documents) and permissions here. Use thing ID as document or machine. Page via next_offset.",
+			"List visible things and permissions. Set inherited:true for ancestor machines/documents. Use thing ID as machine or document.",
 		input: obj({
 			workspace: workspaceId,
 			kind: opt(
@@ -171,7 +231,10 @@ export const collabTools: Tool[] = [
 				ctx.get(ThingsList, { workspace, kind, from: inherited ? "" : "here" }),
 				NO_WORKSPACE,
 			);
-			const { rows } = await until(list.list, () => true, ctx);
+			const { rows } = await checked(
+				until(list.list, () => true, ctx),
+				NO_WORKSPACE,
+			);
 			const words = wordsOf(query);
 			const visible = rows.filter((row) => row.letIn && row.available && !row.hidden && matches(row.name, words));
 			visible.sort(compareNames);
@@ -190,7 +253,7 @@ export const collabTools: Tool[] = [
 		name: "roam.document.create",
 		description:
 			"Create a live Markdown document in a workspace or session. Up to 2 MiB UTF-8. Never replay a create.",
-		input: obj({ workspace: workspaceId, name: nameField, markdown: opt(DocumentMarkdown) }),
+		input: obj({ workspace: workspaceId, name: nameField, markdown: opt(markdownField) }),
 		destructive: false,
 		async run({ workspace, name, markdown = "" }, { ctx }) {
 			const place = await maker(ctx, workspace, DocumentKind);
@@ -213,14 +276,15 @@ export const collabTools: Tool[] = [
 		readOnly: true,
 		async run({ offset = 0, limit = 8000, ...at }, { ctx }) {
 			const document = await openDocument(ctx, at, "read");
-			const { markdown } = await document.readText({}, ctx);
-			return documentPage(markdown, offset, limit);
+			const { markdown } = await checked(document.readText({}, ctx), NO_DOCUMENT);
+			const { text, ...page } = textPage(markdown, offset, limit);
+			return { markdown: text, ...page };
 		},
 	}),
 	tool({
 		name: "roam.document.edit",
 		description: "Edit live Markdown atomically. Each old must match once after prior edits, or nothing changes.",
-		input: obj({ ...target, edits: DocumentEdits }),
+		input: obj({ ...target, edits: described(DocumentEdits, "1–100 ordered {old, new} exact text replacements.") }),
 		destructive: true,
 		async run({ edits, ...at }, { ctx }) {
 			const document = await openDocument(ctx, at, "write");
@@ -235,7 +299,7 @@ export const collabTools: Tool[] = [
 		name: "roam.document.write",
 		description:
 			"Overwrite a whole Markdown document (≤2 MiB UTF-8). Can lose concurrent edits. Prefer roam.document.edit.",
-		input: obj({ ...target, markdown: DocumentMarkdown }),
+		input: obj({ ...target, markdown: markdownField }),
 		destructive: true,
 		async run({ markdown, ...at }, { ctx }) {
 			const document = await openDocument(ctx, at, "write");

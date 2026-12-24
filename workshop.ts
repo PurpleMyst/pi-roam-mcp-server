@@ -29,7 +29,7 @@ import {
 	reachMachine,
 } from "@earendil-works/pi-roam/v1/server/environments";
 import { openSession, sessionChoices } from "./sessions.ts";
-import { type Call, sessionId, type Tool, ToolError, tool } from "./tools.ts";
+import { type Call, checked, sessionId, type Tool, ToolError, textPage, tool } from "./tools.ts";
 
 const filePath = described(
 	str({ min: 1, max: 4096, pattern: "^[^\\x00]+$" }),
@@ -143,22 +143,13 @@ async function atPath<T>(
 	}
 }
 
-function textPage(text: string, offset: number, limit: number) {
-	let index = 0;
-	let page = "";
-	for (const point of text) {
-		if (index === offset + limit) return { text: page, next_offset: index };
-		if (index++ >= offset) page += point;
-	}
-	return { text: page };
-}
-
 export const workshopTools: Tool[] = [
 	tool({
 		name: "roam.shell.exec",
+		openWorld: true,
 		destructive: true,
 		description:
-			"Run an unsandboxed shell command as the machine user in main’s folder. Session Editor + machine Use. Check exit_code and timed_out; last 16 KiB. No auto-retry.",
+			"Unsandboxed in main’s folder as machine user. Editor + machine Use. Minimal PATH; use absolute tool paths. Check exit_code, timed_out; last 16 KiB. Never auto-retry.",
 		input: obj({
 			session: sessionId,
 			command: str({ min: 1, max: 32768, pattern: "^[^\\x00]+$" }),
@@ -170,11 +161,15 @@ export const workshopTools: Tool[] = [
 				),
 			),
 		}),
-		run: async ({ session, command, timeout_seconds = 15, expected_location }, call) =>
-			execute(call, session, command, timeout_seconds, expected_location),
+		run: ({ session, command, timeout_seconds = 15, expected_location }, call) =>
+			checked(
+				execute(call, session, command, timeout_seconds, expected_location),
+				"Command unavailable. Check session Editor, machine Use and any side effects before retrying.",
+			),
 	}),
 	tool({
 		name: "roam.file.list",
+		openWorld: true,
 		readOnly: true,
 		description:
 			"List files in a folder (default main’s). Folders first; page via next_offset up to 10,000 entries. Machine Use can reach outside the project.",
@@ -226,6 +221,7 @@ export const workshopTools: Tool[] = [
 	}),
 	tool({
 		name: "roam.file.search",
+		openWorld: true,
 		readOnly: true,
 		description:
 			"Search file and folder paths (not contents) below path, default working folder. Up to 20 ranked relative paths. Results can be partial.",
@@ -245,6 +241,7 @@ export const workshopTools: Tool[] = [
 	}),
 	tool({
 		name: "roam.file.read",
+		openWorld: true,
 		readOnly: true,
 		description:
 			"Read a UTF-8 file ≤1 MiB. Offset and limit count code points. Page via next_offset. Machine Use can reach outside the project.",

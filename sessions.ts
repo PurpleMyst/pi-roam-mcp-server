@@ -10,6 +10,7 @@ import {
 	opt,
 	PI_WORKSPACE,
 	Pi,
+	PluginError,
 	type Reference,
 	type RolePlaceRow,
 	RolePlaces,
@@ -27,7 +28,9 @@ import {
 	AgentKind,
 	LocationInputOrNull,
 	ModelChoiceOrNull,
+	type RunState,
 	SessionWorkspace,
+	type SubagentRow,
 } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	type Call,
@@ -44,33 +47,39 @@ import {
 
 type Context = Call["ctx"];
 type Opened = { agent: Reference<typeof AgentKind.contract>; main: ConversationKey };
+const NO_SESSION = "Session unavailable. Use roam.session.list to find a live session you can access.";
 
-// A hidden place and a missing one are indistinguishable. Don't turn a transient failure into loss of access.
-async function permitted<T>(hold: Promise<T>): Promise<T | null> {
-	try {
-		return await hold;
-	} catch (error) {
-		if (isChordError(error) && error.code === "forbidden") return null;
-		throw error;
-	}
+// A hidden session and a missing one are indistinguishable. Only a definitive denial
+// should look like loss of access to the events observer, never a transient failure.
+function permitted<T>(hold: Promise<T>): Promise<T | null> {
+	return checked(
+		hold.catch((error) => {
+			if (isChordError(error, "forbidden")) return null;
+			throw error;
+		}),
+		NO_SESSION,
+	);
 }
 
 /** Resolve the real agent thing and current main key under this person's Read grant. Never a server hold. */
 export async function openSession(ctx: Context, session: SessionId): Promise<Opened | null> {
 	if (ctx.principal?.kind !== "person") throw new ToolError("A person is required to open a session.");
-	const access = await ctx.get(SessionAccess, { session, callerKey: callerKey(ctx.principal) });
-	const answer = access.answer.value;
+	const access = await permitted(ctx.get(SessionAccess, { session, callerKey: callerKey(ctx.principal) }));
+	const answer = access?.answer.value;
 	if (!answer?.ticks.includes("read")) return null;
 	const agent = await permitted(ctx.get(AgentKind.contract, { workspace: session, thing: answer.agentThing }));
 	if (!agent?.granted.has("read")) return null;
 	// A new session can be opened before it has reported a single conversation.
-	const main = await until(agent.main, (key) => key !== null, ctx);
-	return main === null ? null : { agent, main };
+	const main = await permitted(until(agent.main, (key) => key !== null, ctx));
+	return main === null || !agent.granted.has("read") ? null : { agent, main };
 }
 
 /** Main's own choices take precedence, including an explicit null (no working folder). */
 export async function sessionChoices(ctx: Context, { agent, main }: Opened) {
-	const { rows } = await until(agent.settings, () => true, ctx);
+	const { rows } = await checked(
+		until(agent.settings, () => true, ctx),
+		NO_SESSION,
+	);
 	const own = rows.find((row) => row.conversation === main);
 	return {
 		model: own?.model === undefined ? agent.model.value : own.model,
@@ -80,14 +89,14 @@ export async function sessionChoices(ctx: Context, { agent, main }: Opened) {
 
 async function requiredSession(ctx: Context, session: SessionId) {
 	const opened = await openSession(ctx, session);
-	if (!opened)
-		throw new ToolError("Session unavailable. Use roam.session.list to find a live session you can access.");
+	if (!opened) throw new ToolError(NO_SESSION);
 	return opened;
 }
 
 async function place(ctx: Context, workspace: WorkspaceId) {
-	const ref = await permitted(ctx.get(Workspace, { workspace }));
-	if (!ref?.info.value.present) throw new ToolError("Workspace unavailable. Check the ID and your access.");
+	const denied = "Workspace unavailable. Check the ID and your access.";
+	const ref = await checked(ctx.get(Workspace, { workspace }), denied);
+	if (!ref.info.value.present) throw new ToolError(denied);
 	return ref;
 }
 
@@ -117,7 +126,8 @@ async function listing(
 	},
 ) {
 	const sessions = kind === "sessions";
-	const places = await permitted(
+	const denied = "Workspace unavailable. Use roam.workspace.list to find an accessible workspace.";
+	const places = await checked(
 		ctx.get(RolePlaces, {
 			under: workspace,
 			kind: sessions ? SessionWorkspace.name : "",
@@ -125,10 +135,13 @@ async function listing(
 			makes: "",
 			activity: sessions,
 		}),
+		denied,
 	);
-	if (!places) throw new ToolError("Workspace unavailable. Use roam.workspace.list to find an accessible workspace.");
 	const words = wordsOf(query);
-	const { rows } = await until(places.list, () => true, ctx);
+	const { rows } = await checked(
+		until(places.list, () => true, ctx),
+		denied,
+	);
 	const found = rows.filter((row) => matches(displayName(row), words));
 	found.sort(
 		sessions
@@ -140,13 +153,16 @@ async function listing(
 }
 
 // The root's stored name is not the one people see in Roam.
-function displayName(row: RolePlaceRow) {
+export function displayName(row: Pick<RolePlaceRow, "kind" | "name">) {
 	return row.kind === Pi.name ? "Global" : row.name;
 }
 
 const guarded = {
 	session: sessionId,
-	conversation: described(ConversationKey, "Main key from roam.session.inspect. Refuse a changed main."),
+	conversation: described(
+		ConversationKey,
+		"Main key from roam.session.inspect or roam.session.create. Refuse a changed main.",
+	),
 };
 const target = { session: sessionId, conversation: opt(guarded.conversation) };
 
@@ -165,10 +181,43 @@ async function mainConversation(
 	checkMain(main, expected);
 	if (!agent.granted.has(tick)) throw new ToolError(`This session does not allow you to ${tick}.`);
 	// The worker independently admits the caller and grants methods, including after a role change.
-	const ref = await ctx.get(AgentConversation, { session, conversation: main });
+	const ref = await checked(
+		ctx.get(AgentConversation, { session, conversation: main }),
+		"Conversation unavailable. Check access and inspect the session again.",
+	);
 	if (agent.main.value !== main)
 		throw new ToolError("The main conversation changed while opening the worker. Inspect it again.");
 	return { ref, conversation: main };
+}
+
+/** Native run diagnostics may quote the transcript. Read only; omit subsequent lines and obvious credentials. */
+export function diagnostic(text: string) {
+	const line = text.slice(0, 500).split(/[\r\n]/, 1)[0];
+	if (
+		/\b(?:bearer\s|roam_mcp_|whsec_|sk-[\w-]{12})/i.test(line) ||
+		/(?:authorization|api[-_ ]?key|token|password|secret)["']?\s*[:=]/i.test(line)
+	)
+		return "[redacted]";
+	return line === text ? line : `${line.slice(0, 499).toWellFormed()}…`;
+}
+
+function runFields(run?: RunState) {
+	if (run?.kind === "busy") {
+		const work = run.work;
+		return {
+			status: "working",
+			...(work && { work: { started_at: work.startedAt, rounds: work.rounds, step: work.step } }),
+		};
+	}
+	return {
+		status: run?.kind ?? "idle",
+		...(run?.kind === "failed" || run?.kind === "stopped" ? { reason: run.reason } : {}),
+		...(run?.kind === "failed" && run.detail ? { detail: diagnostic(run.detail) } : {}),
+	};
+}
+
+function subagent({ conversation, name, forked, model, location, run, lastActivityAt }: SubagentRow) {
+	return { conversation, name, forked, model, location, ...runFields(run), last_activity_at: lastActivityAt || null };
 }
 
 export const sessionTools: Tool[] = [
@@ -220,21 +269,27 @@ export const sessionTools: Tool[] = [
 		name: "roam.session.inspect",
 		readOnly: true,
 		description:
-			"Inspect a session: main conversation key, model, location, last reported run, permissions and subagents. No wake.",
+			"Inspect main key, model, location, last reported run and failure detail, permissions and active/archived subagents. No wake.",
 		input: obj({ session: sessionId }),
 		async run({ session }, { ctx }) {
 			const opened = await requiredSession(ctx, session);
 			const { agent, main } = opened;
-			const [here, choices, conversations, subagents] = await Promise.all([
-				place(ctx, session),
-				sessionChoices(ctx, opened),
-				until(agent.conversations, () => true, ctx),
-				until(agent.subagents, () => true, ctx),
-			]);
+			const [here, choices, conversations, subagents, archived] = await checked(
+				Promise.all([
+					place(ctx, session),
+					sessionChoices(ctx, opened),
+					until(agent.conversations, () => true, ctx),
+					until(agent.subagents, () => true, ctx),
+					until(agent.archivedSubagents, () => true, ctx),
+				]),
+				NO_SESSION,
+			);
 			const info = here.info.value;
-			if (!info.present) throw new ToolError("Session unavailable.");
+			if (!info.present || agent.state.value.kind !== "live" || !agent.granted.has("read"))
+				throw new ToolError(NO_SESSION);
+			if (agent.main.value !== main)
+				throw new ToolError("The main conversation changed. Inspect the session again.");
 			const seen = conversations.rows.find((row) => row.conversation === main);
-			const run = seen?.run;
 			return {
 				session,
 				name: info.name,
@@ -242,31 +297,37 @@ export const sessionTools: Tool[] = [
 				private: info.private,
 				conversation: main,
 				...choices,
-				status: run?.kind ?? "idle",
+				...runFields(seen?.run),
 				last_activity_at: seen?.lastActivityAt || null,
-				...(run?.kind === "failed" || run?.kind === "stopped" ? { reason: run.reason } : {}),
-				...(run?.kind === "busy" && run.work
-					? { work: { started_at: run.work.startedAt, rounds: run.work.rounds, step: run.work.step } }
-					: {}),
 				can: {
 					send: agent.granted.has("send"),
 					stop: agent.granted.has("stop"),
 					rename: here.granted.has("rename"),
 					configure: agent.granted.has("configure"),
 				},
-				subagents: subagents.rows.map(({ conversation, name, run }) => ({ conversation, name, status: run.kind })),
+				subagents: subagents.rows.map(subagent),
+				archived_subagents: archived.rows.map(subagent),
 			};
 		},
 	}),
 	tool({
 		name: "roam.session.configure",
+		openWorld: true,
 		description:
 			"Set model OR working location on the inspected main and its session default. Configure required. No turn. null clears. Inspect before sending.",
 		input: obj({
 			...guarded,
-			model: opt(described(ModelChoiceOrNull, "Choose from roam.model.list for this session. Omit location.")),
+			model: opt(
+				described(
+					ModelChoiceOrNull,
+					"{provider, model, thinking} from roam.model.list for this session. All three required. null selects no model. Omit location.",
+				),
+			),
 			location: opt(
-				described(LocationInputOrNull, "Machine and existing folder, not a workspace move. Omit model."),
+				described(
+					LocationInputOrNull,
+					"Flat {machine, folder} for an existing folder. null clears the location; unlike create it does not request scratch. Omit model.",
+				),
 			),
 		}),
 		async run({ session, conversation, model, location }, { ctx }) {
@@ -293,8 +354,9 @@ export const sessionTools: Tool[] = [
 	}),
 	tool({
 		name: "roam.conversation.send",
+		openWorld: true,
 		description:
-			"Send a message as me to main. Can start work. Accepted ≠ done. Retry only identical arguments with the same conversation and request_id.",
+			"Send as me to main. Can start work. Acceptance is for the request_id, not proof of delivery. Retry only identical arguments with the same explicit conversation and key.",
 		input: obj({
 			...target,
 			text: str({ min: 1, max: 100_000 }),
@@ -306,25 +368,55 @@ export const sessionTools: Tool[] = [
 			),
 			request_id: requestKey,
 		}),
-		async run({ session, conversation: expected, text, mode = "queue", request_id }, { ctx }) {
+		async run({ session, conversation: expected, text, mode = "queue", request_id }, { ctx, who }) {
 			if (!text.trim()) throw new ToolError("Message text must be non-blank.");
 			const { ref, conversation } = await mainConversation(ctx, session, expected, "send");
 			if (!ref.submit) throw new ToolError("You cannot send to this conversation.");
-			// Native deduplication is per person and conversation. Namespace IDs separately from the browser composer.
-			await ref.submit(
-				{
-					parts: [text],
-					to: mode === "chat" ? "people" : "agent",
-					whenBusy: mode === "steer" ? "steer" : "followUp",
-					requestId: nativeKey(request_id),
-				},
-				ctx,
-			);
-			return { session, conversation, request_id, mode, accepted: true };
+			// One native namespace across modes: a mistaken retry must never post twice.
+			const requestId = nativeKey(request_id);
+			try {
+				await checked(
+					ref.submit(
+						{
+							parts: [text],
+							to: mode === "chat" ? "people" : "agent",
+							whenBusy: mode === "steer" ? "steer" : "followUp",
+							requestId,
+						},
+						ctx,
+					),
+					"Send refused. Check the main conversation, Send permission and request_id.",
+				);
+			} catch (error) {
+				// Durable throws an untyped error for chat -> input. Chord transports it as
+				// PluginError("internal"). Never expose it or infer a refusal from other failures.
+				if (
+					error instanceof PluginError &&
+					error.code === "internal" &&
+					error.message ===
+						`Request sessions:${who.person}:${requestId} already identifies a submission of type write`
+				)
+					throw new ToolError(
+						"This request_id already identifies a chat. Check the transcript; retry only identical arguments.",
+					);
+				throw error;
+			}
+			// Roam 1.11 chat silently accepts an existing input key. No mode or text receipt.
+			return {
+				session,
+				conversation,
+				request_id,
+				mode,
+				accepted: true,
+				accepted_for: "request_id",
+				delivery: "new_or_duplicate",
+				note: "Key accepted, not proof this text or mode was posted. Check transcript on reuse; never retry with a new key.",
+			};
 		},
 	}),
 	tool({
 		name: "roam.conversation.stop",
+		openWorld: true,
 		destructive: true,
 		description:
 			"Stop main run on arrival; return queued messages to their composers. Never replay: could stop a newer run.",
@@ -332,12 +424,13 @@ export const sessionTools: Tool[] = [
 		async run({ session, conversation: expected }, { ctx }) {
 			const { ref, conversation } = await mainConversation(ctx, session, expected, "stop");
 			if (!ref.abort) throw new ToolError("You cannot stop this conversation.");
-			await ref.abort(ctx);
+			await checked(ref.abort(ctx), "Stop refused. Check the main conversation and Stop permission.");
 			return { session, conversation, stop_requested: true };
 		},
 	}),
 	tool({
 		name: "roam.conversation.compact",
+		openWorld: true,
 		description:
 			"Summarize main context, not reset. Configure required. Can spend tokens. Waits for the task; timeout ≠ canceled. Never auto-retry.",
 		input: obj({ ...guarded, instructions: opt(str({ min: 1, max: 4000, pattern: "\\S" })) }),
@@ -354,6 +447,7 @@ export const sessionTools: Tool[] = [
 	}),
 	tool({
 		name: "roam.workspace.rename",
+		destructive: false,
 		description: "Rename a live project, session or other non-root workspace for everyone. Its ID stays the same.",
 		input: obj({ workspace: described(workspaceId, "Live non-root workspace or session ID."), name: nameField }),
 		async run({ workspace, name }, { ctx }) {
@@ -361,7 +455,10 @@ export const sessionTools: Tool[] = [
 			if (here.info.value.parent === null || !here.setName)
 				throw new ToolError("Choose a non-root workspace you can rename.");
 			const renamed = name.trim();
-			await here.setName({ name: renamed }, ctx);
+			await checked(
+				here.setName({ name: renamed }, ctx),
+				"Rename refused. Check the name, workspace and Rename permission.",
+			);
 			return { workspace, name: renamed };
 		},
 	}),

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
+import { readShippedDoc, ServerRuntime, SHIPPED_DOCS } from "@earendil-works/pi-roam/v1/server";
 import { fixture, root } from "./pi.ts";
 
 test("discover the installed guides and read them by ID, never by path or from private plugins", async (t) => {
@@ -15,11 +17,20 @@ test("discover the installed guides and read them by ID, never by path or from p
 		join(other, "server.ts"),
 		'import { defineFacet } from "@earendil-works/pi-roam/v1"; export default defineFacet(() => {});',
 	);
-	const { call } = await fixture(t, [other]);
+	const { call, server } = await fixture(t, [other]);
 	const read = (doc: string, args = {}) => call("roam.docs.read", { doc, ...args });
 	const listed = await call("roam.docs.list");
 	assert.equal(listed.base[0].doc, "pi:pi-roam");
 	assert.ok(listed.base[0].summary);
+	// Native headOf is worker implementation, not a production dependency. Compare the installed corpus.
+	const { headOf } = await import(join(root, "node_modules/@earendil-works/pi-roam/plugins/docs/doc-text.ts"));
+	for (const { topic } of SHIPPED_DOCS) {
+		const head = await readShippedDoc(topic, ctx, 8192);
+		assert.equal(head.kind, "text");
+		const doc = `pi:${topic}`;
+		const { title, summary } = listed.base.find((row: { doc: string }) => row.doc === doc);
+		assert.deepEqual({ title, summary }, headOf(head.text, doc), doc);
+	}
 	assert.equal(listed.base.find((r: { doc: string }) => r.doc === "pi:target-api").whole, false);
 	assert.doesNotMatch(JSON.stringify(listed), /other\.private|"(path|folder|root)":/);
 	const builtins = await call("roam.docs.list", { prefix: "pi.sessions" });
@@ -54,6 +65,24 @@ test("discover the installed guides and read them by ID, never by path or from p
 		{ section: "h9999" },
 	]) {
 		await assert.rejects(read(guide.doc, args), /section|outline|part|page/i);
+	}
+	// Only edit the staged copy. Equal byte lengths must not defeat mtime invalidation.
+	const plugins = (await server.host.registry(ServerRuntime, ctx)).value.plugins.rows();
+	const own = plugins.all.find((row) => row.manifest?.name === "purplemyst.mcp");
+	assert.ok(own);
+	const staged = plugins.location(own.plugin, own.root)?.dir;
+	assert.ok(staged?.startsWith(join(tmpdir(), "roam-mcp-")));
+	const sample = join(staged!, "docs", "tools.md");
+	for (const word of ["First", "Other"]) {
+		await writeFile(sample, `# ${word}\nNo blank line.\n\n## ${word} section\n`);
+		const stamp = word === "First" ? 1000000000 : 1000000002;
+		await utimes(sample, stamp, stamp);
+		const found = await call("roam.docs.list", { prefix: "purplemyst.mcp" });
+		const about = found.plugins[0].docs.find((r: { doc: string }) => r.doc === "purplemyst.mcp:tools");
+		assert.equal(about.title, word);
+		assert.equal(about.summary, "No blank line.");
+		const outline = await read("purplemyst.mcp:tools", { outline: true });
+		assert.equal(outline.headings.at(-1).title, `${word} section`);
 	}
 });
 

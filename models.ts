@@ -1,5 +1,6 @@
 import {
 	awaitWithContext,
+	bool,
 	checkValue,
 	described,
 	followMembers,
@@ -33,7 +34,8 @@ const unavailable = "Model list unavailable. Check the workspace or session and 
 const listInput = obj({
 	workspace: described(workspaceId, "Workspace ID for new sessions, or a live session ID for its own agents."),
 	query: opt(described(str({ max: 200 }), "Match word prefixes in names and model IDs, or a full provider ID.")),
-	offset: opt(int({ min: 0, max: Number.MAX_SAFE_INTEGER })),
+	reasoning: opt(described(bool(), "Filter by reasoning support. Omit for all models.")),
+	offset: opt(described(int({ min: 0, max: Number.MAX_SAFE_INTEGER }), "Pass next_offset with the same filters.")),
 	limit: opt(described(int({ min: 1, max: 100 }), "Maximum results (default 25).")),
 });
 
@@ -85,7 +87,7 @@ function label(text: string) {
 async function listModels(
 	ctx: Call["ctx"],
 	asProvider: InterfaceHolder<typeof ModelProvider>,
-	{ workspace, query = "", offset = 0, limit = 25 }: Static<typeof listInput>,
+	{ workspace, query = "", reasoning: wantsReasoning, offset = 0, limit = 25 }: Static<typeof listInput>,
 ) {
 	if (ctx.principal?.kind !== "person") throw new ToolError(unavailable);
 	const place = await ctx.get(Workspace, { workspace });
@@ -125,6 +127,7 @@ async function listModels(
 				partial = true;
 				continue;
 			}
+			if (wantsReasoning !== undefined && reasoning !== wantsReasoning) continue;
 			const display = label(name);
 			// Don't match a model version against stray digits in the provider UUID.
 			if (words.length && query !== provider && !matches([provider_name, model, display].join(" "), words)) continue;
@@ -160,6 +163,7 @@ export function modelTools(self: Self<PiRoamPrincipal>): Tool[] {
 		tool({
 			name: "roam.model.list",
 			readOnly: true,
+			openWorld: true,
 			description:
 				"List offered chat models and exact provider/model IDs. May be partial. Requested thinking can be clamped.",
 			input: listInput,

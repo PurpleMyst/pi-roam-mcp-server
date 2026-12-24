@@ -2,6 +2,7 @@
 import {
 	AssistantEntry,
 	BACKGROUND_CONTEXT,
+	CompactionEntry,
 	checkValue,
 	described,
 	int,
@@ -10,6 +11,7 @@ import {
 	oneOf,
 	opt,
 	QUERY_MAX,
+	ResetEntry,
 	type SessionId,
 	type Static,
 	str,
@@ -24,11 +26,12 @@ import { AgentConversation, ChatEntry } from "@earendil-works/pi-roam/v1/session
 import type { ConversationView, EntryId, EntryRecord, LiveState } from "@earendil-works/pi-roam/v1/worker";
 import { needsAttention } from "./decisions.ts";
 import type { Observe, Pulse, Reason, Snapshot } from "./events-api.ts";
-import { openSession } from "./sessions.ts";
+import { diagnostic, displayName, openSession } from "./sessions.ts";
 import { type Call, checked, type Persona, sessionId, type Tool, ToolError, tool } from "./tools.ts";
 
 type Ctx = Call["ctx"];
-type State = "working" | "idle" | "failed" | "stopped";
+const State = oneOf("working", "idle", "failed", "stopped");
+type State = Static<typeof State>;
 type Stream = {
 	session: SessionId;
 	conversation: ConversationKey;
@@ -111,9 +114,12 @@ async function atEntry(ctx: Ctx, { feed, head }: Stream, entry: EntryId): Promis
 	return { items: [], more: false };
 }
 
-type Row = { entry: string; at: number; text: string } & (
+type Row = { entry: string; at?: number; text: string } & (
 	| { kind: "message"; sender: InputAuthor; to: "people" | "agent" }
-	| { kind: "answer" }
+	| { kind: "answer"; truncated?: true }
+	| { kind: "error"; error_message?: string }
+	| { kind: "aborted" | "compaction" | "reset" }
+	| { kind: "request" | "reply" | "request_status"; request: string }
 );
 
 /** Never serialize a native entry, a tool call, a thinking part, or a context/mention expansion. */
@@ -124,24 +130,64 @@ function rowOf(item: EntryRecord): Row | undefined {
 		return { entry, kind: "message", to: "people", sender: author, text: said, at: sentAt };
 	}
 	const message = item.model?.[0];
+	// These entries can contain model-facing summaries and answers. Project only
+	// the boundary or request ID; Request.read separately enforces visibility.
+	if (CompactionEntry.is(item)) return { entry, kind: "compaction", text: "[compaction]" };
+	if (ResetEntry.is(item)) return { entry, kind: "reset", text: "[reset]" };
+	if (
+		item.kind === "pi.things.request" ||
+		item.kind === "pi.things.reply" ||
+		item.kind === "pi.things.request-status"
+	) {
+		const data = item.data;
+		if (
+			!data ||
+			typeof data !== "object" ||
+			!("request" in data) ||
+			typeof data.request !== "string" ||
+			!/^[\w.-]{1,256}$/.test(data.request)
+		)
+			return;
+		const kind =
+			item.kind === "pi.things.request" ? "request" : item.kind === "pi.things.reply" ? "reply" : "request_status";
+		return { entry, kind, text: `[${kind}]`, request: data.request };
+	}
 	const sender = inputAuthor(item);
 	if (sender && message?.role === "user" && typeof message.content !== "string") {
 		// Drop the harness's sender and chat blocks by position. Typed sender-like text stays verbatim.
 		const text = saidParts(message.content, item)
-			.flatMap((part) => (part.type === "text" ? [part.text] : []))
+			.map((part) => (part.type === "text" ? part.text : part.type === "image" ? "[image]" : ""))
 			.join("");
 		return { entry, kind: "message", to: "agent", sender, text, at: message.timestamp };
 	}
-	// The same final-answer criterion as SessionControl.answer, without the model's other fields.
-	if (AssistantEntry.is(item) && message?.role === "assistant" && message.stopReason === "stop") {
+	if (AssistantEntry.is(item) && message?.role === "assistant") {
+		const { timestamp: at, stopReason, errorMessage } = message;
+		if (stopReason === "aborted") return { entry, at, kind: "aborted", text: "[aborted]" };
+		if (stopReason === "error")
+			return {
+				entry,
+				at,
+				kind: "error",
+				text: "[error]",
+				...(errorMessage && { error_message: diagnostic(errorMessage) }),
+			};
+		// Durable treats length as an answer. Don't show drafts from tool rounds or failed attempts.
+		if (stopReason !== "stop" && stopReason !== "length") return;
+		if (message.content.some((part) => part.type === "toolCall")) return;
 		const text = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
-		if (text.trim()) return { entry, kind: "answer", text, at: message.timestamp };
+		if (stopReason === "length") return { entry, kind: "answer", text, at, truncated: true };
+		if (text.trim()) return { entry, kind: "answer", text, at };
 	}
 }
 
 const Read = obj({
 	session: sessionId,
-	conversation: opt(ConversationKey),
+	conversation: opt(
+		described(
+			ConversationKey,
+			"Key within this session from inspect, search or a previous read. Defaults to main; required for entry.",
+		),
+	),
 	entry: opt(
 		described(str({ pattern: "^[1-9][0-9]{0,15}$" }), "Jump to one entry. Requires conversation; omit cursor."),
 	),
@@ -192,7 +238,9 @@ function visible({ items, more }: Page, direction: Position["direction"]) {
 	for (const item of forward ? items : items.toReversed()) {
 		const row = rowOf(item);
 		if (row) {
-			const bytes = Buffer.byteLength(row.text);
+			const bytes =
+				Buffer.byteLength(row.text) +
+				(row.kind === "error" && row.error_message ? Buffer.byteLength(row.error_message) : 0);
 			if (entries.length && size + bytes > 60_000) {
 				more = true;
 				break;
@@ -210,13 +258,13 @@ export const streamTools: Tool[] = [
 		name: "roam.conversation.search",
 		readOnly: true,
 		description:
-			"Search indexed messages in readable sessions without waking workers. Pass a hit to roam.conversation.read. The index can lag or match hidden entries.",
+			"Search readable sessions without waking workers. Pass only session, conversation and entry from a hit to roam.conversation.read. The index can lag or match hidden entries.",
 		input: obj({ query: str({ min: 1, max: QUERY_MAX }), limit: opt(int({ min: 1, max: 100 })) }),
 		async run({ query, limit = 25 }, { ctx }) {
 			if (!query.trim() || query.includes("\0")) throw new ToolError("Enter a non-blank search query without NUL.");
 			if (ctx.principal?.kind !== "person") throw new ToolError("A person is required to search sessions.");
 			// SessionSearch checks live Read before ranking and again on the final hits. Its snippets can
-			// contain intermediate assistant text. Return only coordinates the transcript can reopen.
+			// contain intermediate assistant text. Only return coordinates and ACL-filtered metadata.
 			const unavailable = "Session search unavailable.";
 			const index = await checked(ctx.get(SessionSearch, {}), unavailable);
 			const matches = await checked(index.search({ query, limit }, ctx), unavailable);
@@ -228,16 +276,25 @@ export const streamTools: Tool[] = [
 						Number.isSafeInteger(Number(conversation)) &&
 						Number.isSafeInteger(entry),
 				)
-				.map(({ session, conversation, entry }) => ({ session, conversation, entry: String(entry) }));
+				.map(({ session, conversation, entry, place, role, messageAt }) => ({
+					session,
+					conversation,
+					entry: String(entry),
+					session_name: place.title,
+					path: place.path.map(displayName),
+					role,
+					message_at: messageAt,
+				}));
 			return { hits };
 		},
 	}),
 	tool({
 		name: "roam.conversation.read",
 		readOnly: false,
-		destructive: true,
+		destructive: false,
+		openWorld: true,
 		description:
-			"Read transcript messages and final answers. Can wake a worker and resume work. Default: newest on main. Keep session and conversation; follow more even on empty pages.",
+			"Read messages, answers and transcript markers. Can wake a worker and resume work. Default: newest on main. Keep session and conversation; follow more even on empty pages.",
 		input: Read,
 		async run(args, { ctx }) {
 			const target = args.entry ? Number(args.entry) : undefined;
@@ -259,9 +316,19 @@ export const streamTools: Tool[] = [
 					? await atEntry(ctx, stream, target as EntryId)
 					: await page(ctx, stream, args.limit ?? 30, position);
 				const { entries, more, boundary } = visible(raw, position?.direction ?? "before");
-				if (target && !entries.length) return { ...about, entries, not_displayed: true };
 				const mark = (direction: Position["direction"], entry: number) =>
 					encodeCursor({ session, conversation, direction, entry });
+				if (target && !entries.length) {
+					// Treat gaps and hidden rows alike. Never mint a cursor beyond the observed head.
+					const hidden = { ...about, entries, not_displayed: true };
+					if (head === undefined || target > head) return hidden;
+					return {
+						...hidden,
+						cursor: mark("after", target),
+						more: target < head,
+						...(target > 1 && { older: mark("before", target) }),
+					};
+				}
 				const end = forward ? boundary || position.entry : (raw.items.at(-1)?.id ?? 0);
 				return {
 					...about,
@@ -311,22 +378,32 @@ export async function canRead(runtime: ServerRuntime, who: Persona, session: str
 
 // Private, persisted by the event queue. A scan examines at most 20 native entries; even
 // three pulses per entry plus one final status fit in a 64-pulse delivery window.
-type Checkpoint = { conversation: ConversationKey; entry: number; state: State; retry?: EntryId };
 const SCAN = 20;
+const CARD_RETRIES = 8;
+const Checkpoint = obj({
+	conversation: ConversationKey,
+	entry: int({ min: 0, max: Number.MAX_SAFE_INTEGER }),
+	state: State,
+	retry: opt(int<EntryId>({ min: 1, max: Number.MAX_SAFE_INTEGER })),
+	// 0.2 kept the entry but not a count.
+	retries: opt(int({ min: 1, max: CARD_RETRIES })),
+});
+type Checkpoint = Static<typeof Checkpoint>;
 
-async function changes(ctx: Ctx, stream: Stream, cursor?: string): Promise<Snapshot> {
+async function changes(ctx: Ctx, stream: Stream, previous?: Checkpoint): Promise<Snapshot> {
 	const { session, conversation, head, live } = stream;
 	const updates: Pulse[] = [];
-	const mark = (entry: number, state: State, retry?: EntryId) =>
-		JSON.stringify({ conversation, entry, state, retry } satisfies Checkpoint);
-	if (!cursor) return { cursor: mark(head ?? 0, stream.state), updates };
-	const previous: Checkpoint = JSON.parse(cursor);
+	const mark = (entry: number, state: State, retry?: EntryId, retries?: number) =>
+		JSON.stringify({ conversation, entry, state, retry, retries } satisfies Checkpoint);
+	if (!previous) return { cursor: mark(head ?? 0, stream.state), updates };
 	// Entry IDs are session-wide. A change of main needn't replay the new main's whole ancestry.
 	let through = previous.entry;
-	let state = previous.conversation === conversation ? previous.state : "idle";
+	const switched = previous.conversation !== conversation;
+	let state = switched ? "idle" : previous.state;
 	const { items, more } = await page(ctx, stream, SCAN, { direction: "after", entry: through });
 	const emit = (reason: Reason, at = Date.now(), actor?: string) => {
-		const id = JSON.stringify([session, conversation, through, reason]);
+		// Work can resume at the same entry in the same millisecond after a failed attempt.
+		const id = JSON.stringify([session, conversation, through, reason, updates.length]);
 		updates.push({
 			id,
 			reason,
@@ -343,10 +420,11 @@ async function changes(ctx: Ctx, stream: Stream, cursor?: string): Promise<Snaps
 	for (const item of items) {
 		if (item.kind === "pi.things.request") {
 			const attention = await needsAttention(ctx, { session, conversation, entry: String(item.id) }, item.data);
-			// The transcript can arrive before Things acknowledges this card. Retry just this entry
-			// on the next poll, keeping all preceding pulses and the checkpoint together.
-			if (attention === undefined && previous.retry !== item.id) {
-				return { updates, more: true, cursor: mark(through, state, item.id) };
+			// A pending acknowledgement needs another tick, not an immediate catch-up page.
+			// Keep preceding pulses committed; a permanently unresolved card cannot stall the feed.
+			const retries = !switched && previous.retry === item.id ? (previous.retries ?? 1) : 0;
+			if (attention === undefined && retries < CARD_RETRIES) {
+				return { updates, more: false, cursor: mark(through, state, item.id, retries + 1) };
 			}
 			through = item.id;
 			if (attention) emit("attention");
@@ -367,18 +445,36 @@ async function changes(ctx: Ctx, stream: Stream, cursor?: string): Promise<Snaps
 			if (message.stopReason === "aborted") transition("stopped", message.timestamp);
 			else if (message.stopReason === "error") transition("failed", message.timestamp);
 			// A final answer can be committed while after-run work continues. Do not report idle early.
-			else if (message.stopReason === "stop" && (!live.run || item.id < (live.run.first ?? 0)))
+			else if (
+				(message.stopReason === "stop" || message.stopReason === "length") &&
+				(!live.run || item.id < (live.run.first ?? 0))
+			)
 				transition("idle", message.timestamp);
 		}
 	}
 	// Do not jump ahead of a backlog. At its end, include state-only changes (e.g. a missing model).
 	if (!more) transition(stream.state);
+	// A lower head has no new session-wide IDs. Signal the new main for reconciliation
+	// without moving the watermark backwards and replaying history on a switch back.
+	if (switched && !more && !updates.length) emit(stream.state);
 	return { updates, more, cursor: mark(through, state) };
 }
 
 export function observer(runtime: ServerRuntime): Observe {
-	return (who, session, cursor) =>
-		asPerson(runtime, who, session, (ctx, id) =>
-			withTranscript(ctx, { session: id }, (stream) => changes(ctx, stream, cursor)),
+	return async (who, session, cursor) => {
+		// The store treats observer cursors as opaque. Retire a corrupt checkpoint
+		// before waking a worker, never silently replay from an arbitrary entry.
+		let previous: Checkpoint | undefined;
+		if (cursor) {
+			try {
+				previous = JSON.parse(cursor);
+			} catch {
+				return null;
+			}
+			if (checkValue(Checkpoint, previous) !== undefined) return null;
+		}
+		return asPerson(runtime, who, session, (ctx, id) =>
+			withTranscript(ctx, { session: id }, (stream) => changes(ctx, stream, previous)),
 		);
+	};
 }
