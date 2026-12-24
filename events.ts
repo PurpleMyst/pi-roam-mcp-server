@@ -6,13 +6,22 @@ import { deliver, verifier } from "./events-webhook.ts";
 import type { Persona } from "./tools.ts";
 
 type Watch = { sub: Subscription; stop: AbortController; busy: boolean };
+type Pending = { id: string; person: string };
+type ManagedEvents = Events & {
+	stats(person: string): { active: number; nextExpiry: number | null };
+	revoke(person: string): void;
+};
 const backoff = [1000, 2000, 4000];
+const pagesPerTick = 5;
+const pendingLimit = 8;
+const pendingPerPerson = 4;
+const subscriptionsPerPerson = 32;
 
-export function openEvents({ dir, observe, canRead }: EventOptions): Events {
+export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEvents {
 	const { initial, ...store } = openStore(dir, validSubscription);
 	const verify = verifier();
 	const watches = new Map<string, Watch>();
-	const pending = new Map<AbortController, string>();
+	const pending = new Map<AbortController, Pending>();
 	let closed = false;
 	function watch(sub: Subscription) {
 		watches.set(sub.id, { sub, stop: new AbortController(), busy: false });
@@ -36,6 +45,20 @@ export function openEvents({ dir, observe, canRead }: EventOptions): Events {
 		if (w.sub.expires > Date.now()) return true;
 		remove(w);
 		return false;
+	}
+	// Check before waking a worker and again at commit: handshakes can finish out of order.
+	// Renewing an existing watch (including one from an earlier release) takes no new slot.
+	function checkCapacity({ id, who }: ReturnType<typeof target>) {
+		let owned = 0;
+		for (const w of watches.values()) if (active(w) && w.sub.who.person === who.person) owned++;
+		const current = watches.get(id);
+		if (!current && (owned >= subscriptionsPerPerson || watches.size >= subscriptionLimit))
+			throw new EventError(-32603, "Subscription limit reached.");
+		return current;
+	}
+	function cancelPending(matches: (p: Pending) => boolean) {
+		for (const [controller, p] of pending)
+			if (matches(p)) controller.abort(new EventError(-32015, "Subscription cancelled.", { reason: "cancelled" }));
 	}
 	async function readable(w: Watch) {
 		if (!active(w)) return false;
@@ -79,20 +102,23 @@ export function openEvents({ dir, observe, canRead }: EventOptions): Events {
 		}
 	}
 	async function poll(w: Watch) {
-		if (!(await readable(w))) return;
-		if (w.sub.previous && w.sub.previous.until <= Date.now()) update(w, { previous: undefined });
-		// One bounded page in flight. Backpressure never advances the cursor past uncommitted events.
-		if (w.sub.queue.length) return drain(w);
-		const { who, session, cursor } = w.sub;
-		const page = await observe(who, session, cursor);
-		if (!active(w)) return;
-		if (!page) {
-			remove(w);
-			return;
+		// Only one page in flight. Each cursor and queue commits before delivery or another read.
+		for (let i = 0; i < pagesPerTick; i++) {
+			if (!(await readable(w))) return;
+			if (w.sub.previous && w.sub.previous.until <= Date.now()) update(w, { previous: undefined });
+			if (w.sub.queue.length) return drain(w);
+			const { who, session, cursor } = w.sub;
+			const page = await observe(who, session, cursor);
+			if (!active(w)) return;
+			if (!page) {
+				remove(w);
+				return;
+			}
+			if (page.cursor === cursor && !page.updates.length) return;
+			update(w, { cursor: page.cursor, queue: notifications(w.sub, page.updates) });
+			await drain(w);
+			if (!page.more || page.cursor === cursor || w.sub.queue.length) return;
 		}
-		if (page.cursor === cursor && !page.updates.length) return;
-		update(w, { cursor: page.cursor, queue: notifications(w.sub, page.updates) });
-		await drain(w);
 	}
 	let warnAfter = 0;
 	function tick() {
@@ -120,10 +146,15 @@ export function openEvents({ dir, observe, canRead }: EventOptions): Events {
 	async function subscribe(who: Persona, params: Record<string, unknown>) {
 		const next = target(who, params);
 		const { secret, ttl } = grant(params);
+		if (
+			pending.size >= pendingLimit ||
+			[...pending.values()].filter((p) => p.person === who.person).length >= pendingPerPerson
+		)
+			throw new EventError(-32603, "Too many pending subscriptions. Try again shortly.");
+		checkCapacity(next);
 		const controller = new AbortController();
 		const { signal } = controller;
-		if (pending.size >= 8) throw new EventError(-32603, "Too many pending subscriptions. Try again shortly.");
-		pending.set(controller, next.id);
+		pending.set(controller, { id: next.id, person: who.person });
 		try {
 			function denied(): never {
 				signal.throwIfAborted();
@@ -142,15 +173,14 @@ export function openEvents({ dir, observe, canRead }: EventOptions): Events {
 			signal.throwIfAborted();
 			if (!(await canRead(who, next.session))) return denied();
 			signal.throwIfAborted();
-			const current = watches.get(next.id);
+			const current = checkCapacity(next);
 			const now = Date.now();
 			const expires = now + ttl;
-			if (current && active(current)) {
+			if (current) {
 				const old = current.sub;
 				const previous = secret !== old.secret ? { secret: old.secret, until: now + 300_000 } : old.previous;
 				update(current, { ...next, secret, previous, expires });
 			} else {
-				if (watches.size >= subscriptionLimit) throw new EventError(-32603, "Subscription limit reached.");
 				const sub = { ...next, secret, expires, cursor: baseline.cursor, queue: [], attempts: 0, retryAt: 0 };
 				store.put(sub);
 				watch(sub);
@@ -171,7 +201,7 @@ export function openEvents({ dir, observe, canRead }: EventOptions): Events {
 					return subscribe(who, params);
 				case "events/unsubscribe": {
 					const { id } = target(who, params);
-					for (const [controller, activating] of pending) if (activating === id) controller.abort();
+					cancelPending((p) => p.id === id);
 					const w = watches.get(id);
 					if (w) remove(w);
 					return {};
@@ -180,11 +210,26 @@ export function openEvents({ dir, observe, canRead }: EventOptions): Events {
 					throw new EventError(-32601, "Method not found.");
 			}
 		},
+		stats(person) {
+			let active = 0;
+			let nextExpiry: number | null = null;
+			const now = Date.now();
+			for (const { sub } of watches.values()) {
+				if (sub.who.person !== person || sub.expires <= now) continue;
+				active++;
+				if (nextExpiry === null || sub.expires < nextExpiry) nextExpiry = sub.expires;
+			}
+			return { active, nextExpiry };
+		},
+		revoke(person) {
+			cancelPending((p) => p.person === person);
+			for (const w of watches.values()) if (w.sub.who.person === person) remove(w);
+		},
 		close() {
 			if (closed) return;
 			closed = true;
 			clearInterval(timer);
-			for (const controller of pending.keys()) controller.abort();
+			cancelPending(() => true);
 			for (const w of watches.values()) w.stop.abort();
 			watches.clear();
 			store.close();

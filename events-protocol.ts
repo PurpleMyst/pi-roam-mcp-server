@@ -5,7 +5,8 @@ import { queueLimit, type Subscription } from "./events-store.ts";
 import { callbackURL, validSecret } from "./events-webhook.ts";
 import type { Persona } from "./tools.ts";
 
-const sessionID = /^[a-zA-Z0-9][a-zA-Z0-9_:-]{0,127}$/;
+const sessionID = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,199}$/;
+const metadataID = /^[a-zA-Z0-9][a-zA-Z0-9_:-]{0,127}$/;
 const reason = { type: "string", enum: reasons };
 const session = {
 	type: "string",
@@ -138,8 +139,9 @@ export function validSubscription(s: Subscription) {
 		s.url === callbackURL(s.url).href &&
 		s.id === identity(s.who, s.url, s.session, s.reasons) &&
 		validSecret(s.secret) &&
-		(!s.previous || (validSecret(s.previous.secret) && Number.isSafeInteger(s.previous.until))) &&
+		(s.previous === undefined || (validSecret(s.previous.secret) && Number.isSafeInteger(s.previous.until))) &&
 		Number.isSafeInteger(s.expires) &&
+		Math.abs(s.expires) <= 8.64e15 &&
 		typeof s.cursor === "string" &&
 		s.cursor.length > 0 &&
 		s.cursor.length <= 65_536 &&
@@ -150,11 +152,14 @@ export function validSubscription(s: Subscription) {
 		s.queue.length <= queueLimit &&
 		s.queue.every(
 			(p) =>
+				typeof p.id === "string" &&
 				/^evt_[\w-]{43}$/.test(p.id) &&
 				Number.isFinite(p.at) &&
 				Math.abs(p.at) <= 8.64e15 &&
 				s.reasons.includes(p.reason) &&
-				[p.actor, p.entry, p.conversation].every((value) => value === undefined || validSession(value)),
+				[p.actor, p.entry, p.conversation].every(
+					(value) => value === undefined || (typeof value === "string" && metadataID.test(value)),
+				),
 		)
 	);
 }

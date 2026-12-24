@@ -202,6 +202,8 @@ export function verifier() {
 			if (status < 200 || status >= 300)
 				throw endpointError(status >= 300 && status < 400 ? "redirect" : "http_error");
 		} catch (error) {
+			// Node may surface an AbortError for either our deadline or an explicit cancellation.
+			cancel.throwIfAborted();
 			if (error instanceof EventError) throw error;
 			throw endpointError(
 				error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")

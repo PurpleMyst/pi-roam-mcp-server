@@ -1,5 +1,5 @@
 // A subscription's cursor, retry state and pending notifications commit in one SQLite row.
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, type Stats } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, openSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Pulse, Reason } from "./events-api.ts";
@@ -38,40 +38,52 @@ export function openStore(dir: string, validate: (sub: Subscription) => boolean)
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	checkPrivate(lstatSync(dir), true);
 	const path = join(dir, "events.sqlite");
-	const fd = openSync(path, constants.O_RDWR | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0), 0o600);
+	// Create exclusively; lstat rejects links. On POSIX, closing even a permission-check fd
+	// on an existing database drops the process's SQLite locks on that file.
 	try {
-		checkPrivate(fstatSync(fd), false);
-	} finally {
-		closeSync(fd);
+		closeSync(openSync(path, "wx", 0o600));
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 	}
-	const db = new DatabaseSync(path);
+	checkPrivate(lstatSync(path), false);
+	// Wait briefly for a transient external lock. Never start a competing worker.
+	const db = new DatabaseSync(path, { timeout: 250 });
 	try {
 		db.exec(
 			// TRUNCATE removes retired secrets from the rollback journal even while holding the exclusive lock.
-			"PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; PRAGMA journal_mode=TRUNCATE; PRAGMA locking_mode=EXCLUSIVE;",
+			"PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; PRAGMA journal_mode=TRUNCATE; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE;",
 		);
 		const version = db.prepare("PRAGMA user_version").get()?.user_version;
 		if (version === 0)
 			db.exec(
-				"BEGIN EXCLUSIVE; CREATE TABLE subscriptions(id TEXT PRIMARY KEY, body TEXT NOT NULL CHECK(length(body)<=262144)) STRICT; PRAGMA user_version=1; COMMIT;",
+				"CREATE TABLE subscriptions(id TEXT PRIMARY KEY, body TEXT NOT NULL CHECK(length(body)<=262144)) STRICT; PRAGMA user_version=1;",
 			);
 		else if (version !== 1) throw new Error("Unsupported Pi Roam MCP Server events database version.");
-		// Acquire the exclusive lock even when a restarted server has no mutations yet.
-		db.exec("BEGIN EXCLUSIVE; COMMIT;");
 		const initial: Subscription[] = [];
-		try {
-			for (const { id, body } of db.prepare("SELECT id,body FROM subscriptions").iterate()) {
-				const sub: Subscription = JSON.parse(String(body));
-				if (initial.length >= subscriptionLimit || sub.id !== id || !validate(sub)) throw new Error();
-				initial.push(sub);
+		const invalid: string[] = [];
+		for (const { id, body } of db.prepare("SELECT id,body FROM subscriptions").iterate()) {
+			let sub: Subscription;
+			try {
+				sub = JSON.parse(String(body));
+				if (sub.id !== id || !validate(sub)) throw new Error();
+			} catch {
+				invalid.push(String(id));
+				continue;
 			}
-		} catch {
-			throw new Error("Invalid Pi Roam MCP Server subscription data.");
+			if (initial.length >= subscriptionLimit) throw new Error("Too many stored Pi Roam MCP Server subscriptions.");
+			initial.push(sub);
 		}
+		// Finish the scan before deleting. SQLite errors are fatal; only bad row data is recoverable.
+		const remove = db.prepare("DELETE FROM subscriptions WHERE id=?");
+		for (const id of invalid) remove.run(id);
+		db.exec("COMMIT;");
+		if (invalid.length)
+			console.warn(
+				"Pi Roam MCP Server: removed invalid event subscription data. Check subscriptions and resubscribe if needed.",
+			);
 		const put = db.prepare(
 			"INSERT INTO subscriptions VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
 		);
-		const remove = db.prepare("DELETE FROM subscriptions WHERE id=?");
 		return {
 			initial,
 			put(sub: Subscription) {

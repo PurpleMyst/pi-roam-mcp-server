@@ -3,6 +3,7 @@ import type { Persona } from "./tools.ts";
 export const reasons = ["message", "answer", "working", "idle", "attention", "failed", "stopped"] as const;
 export type Reason = (typeof reasons)[number];
 export type Pulse = { id: string; reason: Reason; at: number; actor?: string; entry?: string; conversation?: string };
+// more = another page is ready now; omit while waiting for an external acknowledgement.
 export type Snapshot = { cursor: string; updates: Pulse[]; more?: boolean };
 // Empty cursor = establish initial baseline only. Null = no access/missing; throw = transient, retry later.
 export type Observe = (who: Persona, session: string, cursor?: string) => Promise<Snapshot | null>;

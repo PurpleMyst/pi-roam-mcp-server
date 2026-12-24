@@ -1,24 +1,16 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { accessSync, constants, lstatSync, readFileSync, rmSync } from "node:fs";
+import { lstatSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { checkTunnel, credential, privateFile } from "./control.ts";
 import { openTunnelHop } from "./tunnel-http.ts";
 
 // Give the client only its API key path and a private socket. Never inherit provider credentials,
 // an ambient proxy, another tunnel's configuration or its admin profile from the Pi process.
-export function installed(dir: string, alias: string) {
-	if (process.platform !== "linux") return false;
+export function installed(dir: string, alias: string, key = join(dir, `${alias}.key`)) {
 	try {
-		const binary = join(dir, "tunnel-client");
-		const info = lstatSync(binary);
-		if (!info.isFile() || info.mode & 0o022) return false;
-		accessSync("/usr/bin/setpriv", constants.X_OK);
-		accessSync(binary, constants.X_OK);
-		for (const field of ["key", "authorization"]) {
-			const stat = lstatSync(join(dir, `${alias}.${field}`));
-			if (!stat.isFile() || (stat.mode & 0o077) !== 0 || !stat.size) return false;
-		}
-		return true;
+		checkTunnel(dir, alias);
+		return privateFile(lstatSync(key));
 	} catch {
 		return false;
 	}
@@ -48,9 +40,10 @@ export class Tunnel {
 				else
 					try {
 						rmSync(this.healthFile, { force: true });
-						const authorization = readFileSync(join(dir, `${alias}.authorization`), "utf8").trim();
+						const authorization = credential(join(dir, `${alias}.authorization`), 4096);
 						await using hop = await openTunnelHop(target, authorization);
 						if (signal.aborted) return;
+						if (!installed(dir, alias)) throw new Error();
 						const child = spawn(
 							"/usr/bin/setpriv",
 							[
@@ -81,7 +74,7 @@ export class Tunnel {
 								this.state = "spawn failure";
 							});
 							child.once("close", (code, why) => {
-								this.state = `exited: ${why ?? code}`;
+								if (this.state !== "spawn failure") this.state = `exited: ${why ?? code}`;
 								resolve();
 							});
 						});

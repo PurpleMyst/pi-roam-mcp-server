@@ -5,6 +5,7 @@ import {
 	type HttpRequest,
 	type HttpRoute,
 	People,
+	PersonsRemoved,
 	ServerCommands,
 	ServerRuntime,
 } from "@earendil-works/pi-roam/v1/server";
@@ -48,27 +49,27 @@ export default defineFacet((host) => {
 		const bridge = self.open(
 			async () => {
 				const server = runtime.value;
-				const peers = new Peers(server);
-				try {
-					const events = openEvents({
-						dir: peers.dir,
-						observe: observer(server),
-						canRead: async (who, session) => peers.active(who) && (await canRead(server, who, session)),
-					});
-					return { peers, events };
-				} catch (error) {
-					await peers.close();
-					throw error;
-				}
+				const peers = new Peers(server, people);
+				const events = openEvents({
+					dir: peers.dir,
+					observe: observer(server),
+					canRead: async (who, session) => peers.active(who) && (await canRead(server, who, session)),
+				});
+				return { peers, events };
 			},
 			async ({ peers, events }) => {
-				events.close();
-				await peers.close();
+				try {
+					await peers.close();
+				} finally {
+					events.close();
+				}
 			},
 		);
+		self.onLive((ctx) => bridge.value.peers.startup(ctx, bridge.value.events));
+		self.contribute(PersonsRemoved, (persons) => bridge.value.peers.removed(persons, bridge.value.events));
 		self.contribute(ServerCommands, {
 			name: "roam-mcp",
-			run: (context, args) => bridge.value.peers.command(context, args),
+			run: (context, args) => bridge.value.peers.command(context, bridge.value.events, args),
 		});
 		// A normal Pi sign-in is insufficient. Conversely, never accept a connector token as a Pi sign-in.
 		const granted = new WeakMap<HttpRequest, { who: Persona; token: string }>();

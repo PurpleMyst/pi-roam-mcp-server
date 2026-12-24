@@ -14,11 +14,19 @@ export async function openTunnelHop(target: string, authorization: string) {
 	const server = createServer((incoming, outgoing) => {
 		if (incoming.url !== "/mcp" || incoming.method !== "POST") {
 			incoming.resume();
-			outgoing.writeHead(incoming.url === "/mcp" ? 405 : 404, { Allow: "POST" }).end();
+			if (incoming.url === "/mcp") outgoing.writeHead(405, { Allow: "POST" }).end();
+			else outgoing.writeHead(404).end();
+			return;
+		}
+		const encoding = incoming.headers["content-encoding"];
+		if (encoding !== undefined && encoding.toLowerCase() !== "identity") {
+			incoming.resume();
+			outgoing.writeHead(415).end();
 			return;
 		}
 		const headers: OutgoingHttpHeaders = { authorization };
-		for (const name of ["content-type", "mcp-protocol-version", "mcp-method", "mcp-name"]) {
+		// Node's HTTP parser already rejects invalid, duplicated or conflicting lengths.
+		for (const name of ["content-length", "content-type", "mcp-protocol-version", "mcp-method", "mcp-name"]) {
 			const value = incoming.headers[name];
 			if (value !== undefined) headers[name] = value;
 		}

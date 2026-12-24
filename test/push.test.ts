@@ -1,5 +1,6 @@
 // Real HTTPS request framing over in-memory sockets. No external DNS, live Pi or webhook credentials.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import dns from "node:dns/promises";
 import { once } from "node:events";
@@ -9,12 +10,14 @@ import https from "node:https";
 import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { duplexPair } from "node:stream";
 import { type TestContext, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import type { PersonId } from "@earendil-works/pi-roam/v1";
+import { control } from "../control.ts";
 import { openEvents } from "../events.ts";
-import type { Pulse } from "../events-api.ts";
+import type { Observe, Pulse } from "../events-api.ts";
 import { connectTo, fixture } from "./pi.ts";
 
 const who = { person: "a" as PersonId, name: "Editor" };
@@ -81,7 +84,7 @@ function callback(t: TestContext) {
 }
 
 test("MCP follows someone else’s existing session; only new signed metadata leaves the Pi", async (t) => {
-	const { workspace, server, call, rpc } = await fixture(t);
+	const { workspace, server, person, call, rpc } = await fixture(t);
 	const other = await connectTo(server, "other", "Other");
 	const { session } = await other.call("roam.session.create", { workspace, name: "Private title" });
 	await other.call("roam.conversation.send", { session, text: "Prior history", mode: "chat", request_id: "before" });
@@ -93,6 +96,11 @@ test("MCP follows someone else’s existing session; only new signed metadata le
 	assert.equal(error, undefined);
 	assert.equal(result.cursor, null);
 	assert.equal(result.truncated, false);
+	const { peers } = await control(server.dataDir, { action: "status" });
+	assert.deepEqual(peers.find((p) => p.person === person)?.subscriptions, {
+		active: 1,
+		nextExpiry: Date.parse(result.refreshBefore),
+	});
 	const verify = calls[0];
 	assert.equal(verify.body.type, "verification");
 	assert.equal(typeof verify.body.challenge, "string");
@@ -132,7 +140,7 @@ test("MCP follows someone else’s existing session; only new signed metadata le
 });
 
 /** Keep clock, transcript and permission under the test's control across process-like reopenings. */
-function setup(t: TestContext) {
+function setup(t: TestContext, observe?: Observe) {
 	t.mock.timers.enable({ apis: ["Date", "setInterval"], now: Date.now() });
 	const dir = mkdtempSync(join(tmpdir(), "roam-mcp-events-"));
 	const state = { permitted: true, pulses: [] as Pulse[] };
@@ -140,10 +148,12 @@ function setup(t: TestContext) {
 		openEvents({
 			dir,
 			canRead: async () => state.permitted,
-			observe: async (_who, _session, cursor) => ({
-				cursor: String(state.pulses.length),
-				updates: cursor ? state.pulses.slice(Number(cursor)) : [],
-			}),
+			observe:
+				observe ??
+				(async (_who, _session, cursor) => ({
+					cursor: String(state.pulses.length),
+					updates: cursor ? state.pulses.slice(Number(cursor)) : [],
+				})),
 		});
 	let events = open();
 	t.after(() => {
@@ -154,12 +164,20 @@ function setup(t: TestContext) {
 		...callback(t),
 		state,
 		dir,
+		open,
 		async tick(ms = 1000) {
 			t.mock.timers.tick(ms);
 			await setImmediate();
 		},
-		reopen() {
+		get events() {
+			return events;
+		},
+		reopen(maintenance?: (db: DatabaseSync) => void) {
 			events.close();
+			if (maintenance) {
+				using db = new DatabaseSync(join(dir, "events.sqlite"));
+				maintenance(db);
+			}
 			events = open();
 		},
 		subscribe: (change: Record<string, unknown> = {}, person = who) =>
@@ -176,6 +194,7 @@ test("refuses broad filters, invalid secrets, unreadable sessions, private addre
 	for (const args of [
 		{},
 		{ session: "*" },
+		{ session: "s".repeat(201) },
 		{ session: "s1", reasons: [] },
 		{ session: "s1", reasons: ["message", "message"] },
 		{ session: "s1", topic: "all" },
@@ -214,12 +233,51 @@ test("refuses broad filters, invalid secrets, unreadable sessions, private addre
 	assert.notEqual(calls[0].body.challenge, calls[1].body.challenge);
 });
 
+test("pending handshakes leave room for another person", async (t) => {
+	const { subscribe } = setup(t);
+	const other = { ...who, person: "other" as PersonId };
+	const pending = Array.from({ length: 4 }, (_, i) => subscribe({ arguments: { session: `pending${i}` } }));
+	await Promise.all([...pending, assert.rejects(subscribe(), { code: -32603 }), subscribe({}, other)]);
+});
+
+test("unsubscribe during verification reports cancellation, not a webhook timeout", async (t) => {
+	const { subscribe, stop, settings, calls } = setup(t);
+	settings.connect = () => void stop();
+	await assert.rejects(subscribe(), { code: -32015, data: { reason: "cancelled" } });
+	assert.equal(calls.length, 0);
+});
+
+test("subscription caps hold at commit, preserve renewals and leave another person room after restart", async (t) => {
+	const env = setup(t);
+	const { subscribe, reopen } = env;
+	const first = await subscribe({ ttlMs: 2000 });
+	const add = (n: number) => subscribe({ arguments: { session: `s${n}` } });
+	for (let n = 2; n <= 31; n++) await add(n);
+	const last = await Promise.allSettled([add(32), add(33)]);
+	assert.equal(last.filter((r) => r.status === "fulfilled").length, 1);
+	reopen();
+	await assert.rejects(add(34), { code: -32603 });
+	assert.deepEqual(env.events.stats(who.person), { active: 32, nextExpiry: Date.now() + 2000 });
+	assert.equal((await subscribe()).id, first.id);
+	const other = { ...who, person: "other" as PersonId };
+	await subscribe({}, other);
+	const pendingRefresh = subscribe();
+	env.events.revoke(who.person);
+	await assert.rejects(pendingRefresh, { code: -32015, data: { reason: "cancelled" } });
+	reopen();
+	assert.deepEqual(env.events.stats(who.person), { active: 0, nextExpiry: null });
+	assert.equal(env.events.stats(other.person).active, 1);
+});
+
 test("refresh preserves cursor, isolates owner/session/filter, rotates keys and expires", async (t) => {
 	const { subscribe, stop, tick, state, calls } = setup(t);
 	const other = { ...who, person: "other" as PersonId };
 	const first = await subscribe({ ttlMs: null });
 	assert.equal(Date.parse(first.refreshBefore), Date.now() + 86_400_000);
-	const session2 = await subscribe({ arguments: { ...subscription.arguments, session: "s2" }, ttlMs: 1000 });
+	const session2 = await subscribe({
+		arguments: { ...subscription.arguments, session: `s.${"x".repeat(198)}` },
+		ttlMs: 1000,
+	});
 	const subset = await subscribe({ arguments: { session: "s1", reasons: ["answer"] }, ttlMs: 1000 });
 	assert.equal(calls.length, 1);
 	const foreign = await subscribe({}, other);
@@ -249,6 +307,82 @@ test("refresh preserves cursor, isolates owner/session/filter, rotates keys and 
 	state.pulses.push({ id: "expired", reason: "message", at: Date.now() });
 	await tick();
 	assert.equal(calls.length, 5);
+});
+
+test("a failed second open leaves the first owner’s exclusive lock intact across processes", (t) => {
+	const { dir, events, open } = setup(t);
+	assert.throws(() => open().close(), { errcode: 5 }); // SQLITE_BUSY
+	// SQLite coordinates handles inside one process separately from the OS file lock.
+	const probe = `
+		const { DatabaseSync } = require("node:sqlite");
+		const db = new DatabaseSync(process.argv[1]);
+		try { db.exec("BEGIN EXCLUSIVE; ROLLBACK;"); console.log("free"); }
+		catch (error) { if (error.errcode !== 5) throw error; console.log("busy"); }
+	`;
+	const lock = () =>
+		execFileSync(process.execPath, ["-e", probe, join(dir, "events.sqlite")], { encoding: "utf8" }).trim();
+	assert.equal(lock(), "busy");
+	events.close();
+	assert.equal(lock(), "free");
+});
+
+test("restart discards only corrupt rows with a redacted warning; unknown database versions still fail closed", async (t) => {
+	const { subscribe, reopen, tick, state, calls } = setup(t);
+	const good = await subscribe();
+	const bad = await subscribe({ arguments: { session: "private" } });
+	const warnings = t.mock.method(console, "warn", () => {});
+	reopen((db) => {
+		db.prepare("INSERT INTO subscriptions VALUES (?, ?)").run("private-id", "malformed private body");
+		// Still parseable, but not a date that status could display.
+		db.prepare("UPDATE subscriptions SET body=json_set(body, '$.expires', ?) WHERE id=?").run(
+			Number.MAX_SAFE_INTEGER,
+			bad.id,
+		);
+	});
+	const diagnostic = JSON.stringify(warnings.mock.calls.map((call) => call.arguments));
+	assert.match(diagnostic, /invalid.*subscription/i);
+	for (const value of ["private", "malformed", bad.id, delivery.secret, delivery.url])
+		assert.ok(!diagnostic.includes(value));
+	state.pulses.push({ id: "after", reason: "message", at: Date.now() });
+	await tick();
+	assert.equal(calls.length, 2);
+	signed(calls[1], good.id, key);
+	reopen((db) => {
+		const rows = db.prepare("SELECT id FROM subscriptions").all();
+		assert.deepEqual(
+			rows.map((row) => row.id),
+			[good.id],
+		);
+	});
+	assert.throws(() => reopen((db) => db.exec("PRAGMA user_version=2")), /unsupported.*version/i);
+});
+
+test("catch-up advances filtered pages, pauses on a retry, and yields after five pages", async (t) => {
+	const reads: number[] = [];
+	const { settings, subscribe, calls, tick, reopen } = setup(t, async (_who, _session, cursor) => {
+		if (!cursor) return { cursor: "0", updates: [] };
+		const n = Number(cursor) + 1;
+		reads.push(n);
+		const id = String(n);
+		return {
+			cursor: id,
+			more: n < 8,
+			updates: [{ id, entry: id, reason: n === 2 || n === 8 ? "message" : "idle", at: Date.now() }],
+		};
+	});
+	await subscribe();
+	settings.status = 503;
+	await tick();
+	assert.deepEqual(reads, [1, 2]);
+	settings.status = 200;
+	await tick();
+	assert.equal(calls[1].raw, calls[2].raw);
+	await tick();
+	assert.deepEqual(reads, [1, 2, 3, 4, 5, 6, 7]);
+	reopen();
+	await tick();
+	assert.deepEqual(calls[3].body.data, { session: "s1", reason: "message", entry: "8" });
+	assert.equal(reads.at(-1), 8);
 });
 
 test("restart resumes a durable ordered queue and subsequent catch-up without resetting backoff", async (t) => {

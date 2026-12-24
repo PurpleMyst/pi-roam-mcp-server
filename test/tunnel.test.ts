@@ -1,14 +1,16 @@
-// Optional real OpenAI tunnel-client checks. All HTTP (including the poller) stays on loopback.
+// All HTTP (including the optional real OpenAI tunnel-client checks) stays on loopback.
 
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFile, stat, symlink, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { createServer, type IncomingHttpHeaders, type IncomingMessage, request } from "node:http";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import { AllPeople, BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
 import { McpClient, STATELESS_PROTOCOL_VERSION, StreamableHttpTransport } from "@earendil-works/pi-roam/v1/server";
 import { control } from "../control.ts";
 import { openTunnelHop } from "../tunnel-http.ts";
@@ -24,6 +26,138 @@ async function waitFor<T>(check: () => Promise<T | undefined>): Promise<T> {
 	}
 	throw new Error("Local test tunnel did not become ready.");
 }
+
+test("private hop preserves length and identity, rejects compression and limits Allow to 405", async () => {
+	const requests: IncomingHttpHeaders[] = [];
+	await using pi = createServer((req, res) => {
+		requests.push(req.headers);
+		req.resume();
+		res.end();
+	});
+	pi.listen(0, "127.0.0.1");
+	await once(pi, "listening");
+	const address = pi.address();
+	assert.ok(address && typeof address !== "string");
+	await using hop = await openTunnelHop(`http://127.0.0.1:${address.port}/target`, "Bearer local");
+	const socketPath = hop.binding.split("unix-socket=")[1];
+	function send(method: string, path: string, encoding = "identity") {
+		return new Promise<IncomingMessage>((resolve, reject) => {
+			request(
+				{
+					method,
+					path,
+					socketPath,
+					headers: {
+						"content-type": "application/json",
+						"content-length": "2",
+						"content-encoding": encoding,
+						authorization: "Bearer caller",
+						origin: "http://example.test",
+						cookie: "private",
+					},
+				},
+				(reply) => {
+					reply.resume();
+					resolve(reply);
+				},
+			)
+				.on("error", reject)
+				.end("{}");
+		});
+	}
+	const wrong = await send("POST", "/other");
+	assert.equal(wrong.statusCode, 404);
+	assert.equal(wrong.headers.allow, undefined);
+	const get = await send("GET", "/mcp");
+	assert.equal(get.statusCode, 405);
+	assert.equal(get.headers.allow, "POST");
+	assert.equal((await send("POST", "/mcp", "gzip")).statusCode, 415);
+	assert.equal((await send("POST", "/mcp", "Identity")).statusCode, 200);
+	assert.equal(requests.length, 1);
+	assert.equal(requests[0]["content-length"], "2");
+	assert.equal(requests[0].authorization, "Bearer local");
+	assert.equal(requests[0].origin, undefined);
+	assert.equal(requests[0].cookie, undefined);
+});
+
+test(
+	"failed tunnel staging preserves credentials; native sign-out stops the child and removes both files",
+	{ skip: process.platform !== "linux" || !existsSync("/usr/bin/setpriv") },
+	async (t) => {
+		const { server, person, owner } = await fixture(t);
+		const dir = server.dataDir;
+		const folder = join(dir, "roam-mcp");
+		const key = join(folder, "reviewer.key");
+		const header = join(folder, "reviewer.authorization");
+		const input = join(dir, "runtime");
+		const registry = join(folder, "people.json");
+		await writeFile(join(folder, "tunnel-client"), "#!/bin/sh\necho $$ > child.pid\nexec /bin/sleep 120\n", {
+			mode: 0o755,
+		});
+		const original = "fake-runtime-key-for-tests";
+		const changed = "changed-runtime-key-for-tests";
+		await writeFile(input, original, { mode: 0o600 });
+		const connect = (file = input) =>
+			promisify(execFile)(process.execPath, [
+				join(root, "cli.ts"),
+				"--dir",
+				dir,
+				"--json",
+				"tunnel",
+				"reviewer",
+				"--id",
+				"tunnel_12345678",
+				"--key-file",
+				file,
+			]);
+		await chmod(header, 0o644);
+		await assert.rejects(connect());
+		await assert.rejects(stat(key), { code: "ENOENT" });
+		await chmod(header, 0o600);
+		await symlink(input, `${input}.link`);
+		await assert.rejects(connect(`${input}.link`));
+		await rename(registry, `${registry}.saved`);
+		await mkdir(registry);
+		const before = await readdir(folder);
+		await assert.rejects(connect());
+		assert.deepEqual(await readdir(folder), before);
+		const prior = await readFile(header, "utf8");
+		await assert.rejects(control(dir, { action: "rotate", alias: "reviewer" }));
+		assert.equal(await readFile(header, "utf8"), prior);
+		await rm(registry, { recursive: true });
+		await rename(`${registry}.saved`, registry);
+		const { stdout, stderr } = await connect();
+		assert.ok(!(stdout + stderr).includes(original));
+		const pid = await waitFor(
+			async () => Number(await readFile(join(folder, "child.pid"), "utf8").catch(() => "")) || undefined,
+		);
+		await writeFile(input, changed);
+		await rename(header, `${header}.saved`);
+		await symlink(`${header}.saved`, header);
+		await assert.rejects(connect());
+		assert.equal((await readFile(key, "utf8")).trim(), original);
+		await rename(`${header}.saved`, header);
+		await connect();
+		assert.equal((await readFile(key, "utf8")).trim(), changed);
+		const next = await waitFor(async () => {
+			const current = Number(await readFile(join(folder, "child.pid"), "utf8"));
+			return current && current !== pid ? current : undefined;
+		});
+		await server.host.root(
+			async (root) => {
+				await (await root.get(AllPeople, {})).removePerson({ person }, root);
+			},
+			ctx,
+			{ principal: owner },
+		);
+		await waitFor(async () => (existsSync(key) ? undefined : true));
+		await assert.rejects(stat(header), { code: "ENOENT" });
+		assert.throws(() => process.kill(next, 0), { code: "ESRCH" });
+		const peer = (await control(dir, { action: "status" })).peers[0];
+		assert.equal(peer.tunnel, null);
+		assert.equal(peer.enabled, false);
+	},
+);
 
 test("real proxy discovers, injects only on the last hop and calls as the correct person", { skip }, async (t) => {
 	const { server, url, person, authorization } = await fixture(t);

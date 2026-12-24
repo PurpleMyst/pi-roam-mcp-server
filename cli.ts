@@ -1,19 +1,19 @@
 #!/usr/bin/env node
-import { randomUUID } from "node:crypto";
-import { lstat, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { stderr, stdin } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { parseArgs } from "node:util";
-import { control } from "./control.ts";
+import { checkTunnel, control, credential } from "./control.ts";
 
 const command = import.meta.filename.endsWith(".ts") ? "node cli.ts" : "pi-roam-mcp-server";
 const help = [
 	"Pi Roam MCP Server — manage client access on a running Pi (local owner only).",
 	`Usage: ${command} --dir <Pi data directory> COMMAND [ALIAS] [OPTIONS]`,
-	"  status                              Show MCP URL, person IDs and tunnel health",
-	"  activity                            Recent tool calls by person (no arguments)",
+	"  status                              Show MCP URL, people, events and tunnel health",
+	"  activity                            Recent tool calls by alias (no arguments)",
 	'  create dot --name "ChatGPT Dot"     Create an Editor and private bearer file',
 	"  tunnel dot --id tunnel_...          Connect or refresh the runtime key",
 	"  untunnel dot                        Disconnect and remove the local runtime key",
@@ -29,11 +29,12 @@ const help = [
 class Usage extends Error {}
 
 async function getKey(file?: string) {
-	if (file) {
-		const info = await lstat(file);
-		if (!info.isFile() || (info.mode & 0o077) !== 0 || info.size > 4096)
-			throw new Error("Use a regular 0600 key file of at most 4 KiB.");
-		return (await readFile(file, "utf8")).trim();
+	if (file !== undefined) {
+		try {
+			return credential(file, 4096);
+		} catch {
+			throw new Error("Use a regular 0600 key file of at most 4 KiB, not a symlink.");
+		}
 	}
 	if (!stdin.isTTY || !stderr.isTTY) throw new Usage("Supply a 0600 --key-file outside a terminal.");
 	stderr.write("OpenAI runtime key (Read + Use, not an admin key; input hidden): ");
@@ -54,7 +55,7 @@ async function getKey(file?: string) {
 	}
 }
 
-async function stageKey(dir: string, alias: string, id: string, file?: string) {
+async function tunnel(dir: string, alias: string, id: string, file?: string) {
 	if (!/^tunnel_[a-zA-Z0-9_-]{8,100}$/.test(id)) throw new Usage("Use a dedicated tunnel ID, starting with tunnel_.");
 	const { peers } = await control(dir, { action: "status" });
 	const p = peers.find((p) => p.alias === alias);
@@ -64,35 +65,35 @@ async function stageKey(dir: string, alias: string, id: string, file?: string) {
 	if (peers.some((q) => q.alias !== alias && q.tunnel === id))
 		throw new Error("Another persona already uses this tunnel.");
 	const folder = join(dir, "roam-mcp");
-	const client = await lstat(join(folder, "tunnel-client"));
-	if (!client.isFile() || !(client.mode & 0o100) || client.mode & 0o022)
-		throw new Error(`Install tunnel-client in ${folder} with mode 0700.`);
+	checkTunnel(folder, alias);
 	const key = await getKey(file);
 	if (!/^[!-~]{20,4096}$/.test(key) || key.startsWith("sk-admin-"))
 		throw new Error("Expected a runtime key. Do not use an admin key.");
-	const path = join(folder, `${alias}.key`);
-	const temp = `${path}.${randomUUID()}`;
+	// Only the server can promote the file, under the same lock as revoke and rotate.
+	// A refused or lost command cannot make this client unlink a different command's key.
+	const stage = randomBytes(16).toString("hex");
+	const temp = join(folder, `${alias}.${stage}.key`);
 	try {
 		await writeFile(temp, `${key}\n`, { mode: 0o600, flag: "wx", flush: true });
-		await rename(temp, path);
+		return await control(dir, { action: "install-tunnel", alias, id, stage });
 	} finally {
 		await rm(temp, { force: true });
 	}
 }
 
+const options = {
+	help: { type: "boolean", short: "h" },
+	json: { type: "boolean" },
+	dir: { type: "string" },
+	name: { type: "string" },
+	id: { type: "string" },
+	"key-file": { type: "string" },
+	yes: { type: "boolean" },
+} as const;
+let json = false;
 async function main() {
-	const { values: v, positionals } = parseArgs({
-		allowPositionals: true,
-		options: {
-			help: { type: "boolean", short: "h" },
-			json: { type: "boolean" },
-			dir: { type: "string" },
-			name: { type: "string" },
-			id: { type: "string" },
-			"key-file": { type: "string" },
-			yes: { type: "boolean" },
-		},
-	});
+	const { values: v, positionals } = parseArgs({ allowPositionals: true, options });
+	json = v.json === true;
 	if (v.help || !positionals.length) {
 		console.log(help);
 		return;
@@ -105,28 +106,50 @@ async function main() {
 		positionals.length !== (["status", "activity"].includes(action) ? 1 : 2)
 	)
 		throw new Usage("Check the command and alias. See --help.");
-	if ((action === "create") !== !!v.name) throw new Usage("Only create requires --name.");
-	if ((action === "tunnel") !== !!v.id || (action !== "tunnel" && v["key-file"]))
+	if ((action === "create") !== (v.name !== undefined) || v.name?.trim() === "")
+		throw new Usage("Only create requires a non-empty --name.");
+	if (
+		(action === "tunnel") !== (v.id !== undefined) ||
+		(action !== "tunnel" && v["key-file"] !== undefined) ||
+		v["key-file"]?.trim() === ""
+	)
 		throw new Usage("Use --id and optionally --key-file with tunnel only.");
+	if (v.yes && action !== "revoke") throw new Usage("Use --yes only with revoke.");
 	if (action === "revoke" && !v.yes) throw new Usage("Revoke permanently disables an alias. Confirm with --yes.");
 	const dir = resolve(base);
-	if (action === "tunnel") {
-		if (v.json && !v["key-file"]) throw new Usage("--json requires --key-file for tunnel.");
-		await stageKey(dir, alias, v.id!, v["key-file"]);
-	}
-	const data = await control(dir, { action, alias, name: v.name, id: v.id });
-	if (v.json) {
+	if (action === "tunnel" && json && !v["key-file"]) throw new Usage("--json requires --key-file for tunnel.");
+	const data =
+		action === "tunnel"
+			? await tunnel(dir, alias, v.id!, v["key-file"])
+			: await control(dir, { action, alias, name: v.name });
+	if (json) {
 		console.log(JSON.stringify({ version: 1, ok: true, data }));
 		return;
 	}
 	if ("activity" in data) {
-		for (const row of data.activity) console.log(row.at, row.person, row.operation, row.ok ? "ok" : "error");
+		if (!data.activity.length) console.log("No tool activity recorded.");
+		for (const row of data.activity)
+			console.log(row.at, row.alias ?? row.person, row.operation, row.ok ? "ok" : "error");
 		return;
 	}
 	if ("url" in data) console.log("MCP:", data.url);
 	for (const row of "peers" in data ? data.peers : [data]) {
-		console.log("%s  %s  %s  %s", row.alias, row.name, row.person, row.enabled ? "enabled" : "revoked");
+		console.log(
+			"%s  %s  %s  %s",
+			row.alias,
+			row.name.replace(/\p{Cc}/gu, " "),
+			row.person,
+			row.enabled ? "enabled" : "revoked",
+		);
 		if (row.authorizationFile) console.log("  Local Authorization header:", row.authorizationFile);
+		if (row.subscriptions) {
+			const { active, nextExpiry } = row.subscriptions;
+			console.log(
+				"  MCP Events:",
+				active,
+				`active${nextExpiry === null ? "" : `; next expiry ${new Date(nextExpiry).toISOString()}`}`,
+			);
+		}
 		if (row.tunnel)
 			console.log(
 				"  OpenAI:",
@@ -134,18 +157,20 @@ async function main() {
 				row.health?.state ?? "starting; check status",
 				row.health?.lastPoll ?? "",
 			);
+		if (row.health?.state.startsWith("exited:") || row.health?.state.endsWith("failure"))
+			console.log(
+				"  Check the tunnel-client executable, version, tunnel ID, runtime key and outbound network. See docs/tunnel.md.",
+			);
 	}
 }
 try {
 	await main();
 } catch (e) {
-	const usage = e instanceof Usage || String((e as NodeJS.ErrnoException).code).startsWith("ERR_PARSE_ARGS");
+	const parseError = String((e as NodeJS.ErrnoException).code).startsWith("ERR_PARSE_ARGS");
+	if (parseError) json = parseArgs({ options, allowPositionals: true, strict: false }).values.json === true;
+	const usage = e instanceof Usage || parseError;
 	const message = e instanceof Error ? e.message : "Pi Roam MCP Server operation failed. Check status.";
 	const error = { code: usage ? "USAGE" : "CONTROL", message };
-	console.error(
-		process.argv.includes("--json")
-			? JSON.stringify({ version: 1, ok: false, error })
-			: `Pi Roam MCP Server: ${message}`,
-	);
+	console.error(json ? JSON.stringify({ version: 1, ok: false, error }) : `Pi Roam MCP Server: ${message}`);
 	process.exitCode = usage ? 2 : 1;
 }
