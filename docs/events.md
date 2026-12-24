@@ -52,7 +52,9 @@ Verify and deduplicate by `eventId`. Store the notification before acknowledging
 
 ## Delivery and renewal
 
-- The server checks subscribed conversations about once per second as the subscriber. This can wake a worker. It catches up from durable entries, but short-lived state changes may be missed.
-- Up to 64 subscriptions share one Pi. Each has a bounded persistent queue. Temporary failures get up to three retries. Delivery is not exactly once. Reconcile from the transcript after a gap.
+- Subscription polling (about once per second) can wake a worker, resume pending work and keep it alive past its idle timeout until the subscription ends. Unsubscribe when done. A poll can catch up through five 20-entry pages, pausing for retries and queued delivery. Brief transitions can be missed.
+- Up to 32 subscriptions and four pending handshakes per person (64 and eight per Pi). Renewals don’t need a new active slot. `events/*` shares the person’s tool-call budget; a rate-limit refusal (`-32000`) starts nothing. Unsubscribing during verification reports `cancelled`, not a timeout.
+- Each subscription has a bounded persistent queue. Temporary failures get up to three retries. Delivery is not exactly once. Reconcile from the transcript after a gap. A request card awaiting native acknowledgement gets up to eight further polls; use `roam.request.list` for current decisions.
 - Renew the same subscription before `refreshBefore` (maximum lifetime 24 hours). Keep the same person, callback URL, session and reason set. Refresh preserves the cursor; after a secret change both keys sign for up to five minutes.
 - Call `events/unsubscribe` with the same name, arguments, delivery mode and URL. No secret is needed for removal. Lost Read, alias revocation, expiry or HTTP 410 also stops future delivery. Already dispatched data cannot be recalled.
+- Verification can be reused for ten minutes for one person, URL and secret. Delivery still checks DNS; a mixed public/private or blocked answer ends the watch. At startup a malformed stored subscription is removed with a generic warning. Reconcile and resubscribe. Unsafe file permissions, lock failures or an incompatible database still prevent opening the server.

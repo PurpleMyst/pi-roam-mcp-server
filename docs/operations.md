@@ -107,7 +107,7 @@ npx pi-roam-mcp-server activity
 npx pi-roam-mcp-server --help
 ```
 
-`status` shows the address, person IDs, credential file paths and tunnel health without printing secrets. `activity` shows recent calls by person, without prompts or output. A successful call doesn’t mean the agent has finished. Add `--json` for scripts.
+`status` shows the address, live display names, person IDs, credential paths, tunnel health, active subscriptions and next expiry (`subscriptions.nextExpiry` in epoch milliseconds, or null). It never prints keys or callback URLs. `activity` shows the last 50 recorded calls across one log rotation, including alias and result, not arguments, prompts or output. Rate-limited calls and event discovery aren’t logged. A successful call doesn’t mean the agent has finished. Add `--json` for scripts.
 
 ### Replace a credential
 
@@ -128,11 +128,11 @@ pi-roam plugin update \
   npm:pi-roam-mcp-server
 ```
 
-For a named Pi or custom directory, add `--pi NAME` or `--dir PATH`. Updating keeps your people and credentials. If you linked a folder instead, update that checkout or npm installation and run `pi-roam apply` for the same Pi.
+For a named Pi or custom directory, add `--pi NAME` or `--dir PATH`. Updating keeps your people and credentials. Use the same version of the CLI and plugin, especially for tunnel setup. If you linked a folder instead, update that checkout or npm installation and run `pi-roam apply` for the same Pi.
 
 ## Disable or remove
 
-To retire a client permanently, revoke it before removing the plugin. Revocation disables the alias, stops its poller and removes local credentials. Existing calls may already have run. The native person, roles, history and any provider-side key remain.
+To retire a client permanently, revoke it before removing the plugin. Revocation disables the alias, stops its poller and removes local credentials. Existing calls may already have run. It cancels the client’s subscriptions. The native person, roles, history and any provider-side key remain. Conversely, removing the person in Pi Roam retires the MCP alias, subscriptions, local credentials and managed tunnel. The plugin also checks for missed removals before resuming tunnels on activation. Revoke remote keys separately.
 
 ```sh
 npx pi-roam-mcp-server revoke dot --yes
@@ -169,7 +169,11 @@ Use the corresponding `--pi NAME` or `--dir PATH` if needed. Turning the plugin 
 <details>
 <summary><b>The CLI cannot reach the server</b></summary>
 
-Check `pi-roam status`, `pi-roam paths` and `pi-roam plugin list` for the same Pi. Confirm `purplemyst.mcp`, `pi.sessions`, `pi.coding` and `pi.markdown-documents` are active. The CLI needs the owner’s Unix socket; the plugin is not a standalone Node server.
+Check `pi-roam status`, `pi-roam paths` and `pi-roam plugin list` for the same Pi. Confirm `purplemyst.mcp`, `pi.sessions`, `pi.coding`, `pi.markdown-documents`, `pi.environments`, `pi.files`, `pi.harness`, `pi.providers`, `pi.search` and `pi.vcs` are active. For Git reviews also enable `pi.git`.
+
+The CLI uses the owner’s local Unix socket. If Pi is starting, retry shortly. For a long path, run as the same user with the same private `XDG_RUNTIME_DIR` as the server (macOS uses its user temporary directory). The CLI verifies Pi’s short link; it does not create one. The plugin is not a standalone Node server.
+
+On Unix, the owned `roam-mcp/` directory must be mode 0700 and `events.sqlite` a regular 0600 file. Verify ownership and paths before correcting modes. Never point a second Pi at this database.
 
 </details>
 

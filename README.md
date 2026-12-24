@@ -22,6 +22,8 @@ pi-roam plugin install \
   npm:pi-roam-mcp-server
 ```
 
+This installs the **published npm version**, which may lag this checkout. For unreleased tools, use the checkout instructions below and its matching CLI.
+
 Run this on the machine hosting your **default Pi** while [Pi Roam](https://www.npmjs.com/package/@earendil-works/pi-roam) is running. Confirm the [npm package](https://www.npmjs.com/package/pi-roam-mcp-server) and keep the terminal open. No clone or global install needed.
 
 <details>
@@ -160,6 +162,15 @@ review session with it. Verify the settings without starting a turn.
 
 Dot can also change an existing session’s model or working folder without asking the agent to change itself. It needs **Configure** on that session.
 
+### Review changes without starting the agent
+
+```text
+In Android review, list changed files and show the patch for the
+login screen. Summarize unresolved review comments. No shell.
+```
+
+Dot reads Pi Roam’s version-control review directly. It can also check the project’s working folder and model defaults before you create a new session.
+
 ### Recover an archived session
 
 ```text
@@ -204,6 +215,7 @@ npx pi-roam-mcp-server status
 | Dot’s identity | The name and ID next to `dot`. |
 | Access | `enabled` or `revoked` next to the name. |
 | ChatGPT tunnel | `online` and a recent poll time for ChatGPT. |
+| MCP Events | Active subscriptions and the next expiry. |
 
 <details>
 <summary><b>What has Dot done recently?</b></summary>

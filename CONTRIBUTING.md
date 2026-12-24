@@ -28,6 +28,12 @@ npm pack --dry-run
 
 Review the file list before distribution. The tarball should contain the plugin, documentation and compiled `pi-roam-mcp-server` command, but no test fixtures, CI configuration, local credentials or tunnel executable.
 
+## Release gate
+
+Recheck the public registry and tags; a changelog heading is not proof of publication. Run the checks and test the packed CLI and plugin together. On GitHub, merge the reviewed source and both workflows to `PurpleMyst/pi-roam-mcp-server` on `main` before any release tag.
+
+An npm owner must confirm GitHub Actions trusted publishing for this repository and **`publish.yml`**, with direct publish permission and the matching environment (none in this workflow). No long-lived npm token is needed. Only with owner release authorization, create a new stable tag matching `v` plus the package version on that tested commit. The workflow verifies ancestry and version and publishes the smoke-tested artifact from an isolated OIDC job. Confirm registry version, integrity and provenance before announcing a release.
+
 ## Before submitting a change
 
 - Test the public MCP call or owner command, including an access-denied case where appropriate. Do not point tests at a personal Pi.

@@ -1,6 +1,20 @@
 # Changelog
 
+## [0.3.0]
+
+**Release candidate — not yet published.** For npm 0.1 users, the [0.2 source changes](#020) below are included. Refresh tool discovery. Existing 0.2 tool names remain available.
+
+- Inspect workspace defaults and permissions, read native version-control reviews and withdraw your own open Questions. Approval forms stay read-only. VCS never falls back to the shell.
+- Get a main conversation key at creation when ready. Search with titles, paths and times; navigate filtered hits. Inspect failures and subagents without waking a worker. Busy runs report `working`.
+- Filter models by reasoning support. See owner/elevation metadata, Question choices and permitted reply details. Read bounded diagnostics and structural transcript markers.
+- Distinguish refusals from unknown outcomes. Send receipts acknowledge a request key, **not** an exact message or mode. Reject outer whitespace in keys and blank answers.
+- Share rate limits across tool and event calls without rotating the log on refusals. Bound handshakes, subscriptions, attention retries and catch-up. Recover valid subscriptions beside broken rows.
+- Retire removed people’s credentials and tunnels. Stage key changes safely with the matching CLI. Show current names, active subscriptions and recent activity across log rotation.
+- Fix long Unix socket paths, startup diagnostics, HTTP framing, protocol negotiation, discovery hints, schema errors and installed guide summaries. Cache parsed headings by file identity and modification time.
+
 ## [0.2.0]
+
+Source milestone only. No `v0.2.0` npm release or Git tag.
 
 - **Breaking:** use `roam.<domain>.<operation>` tool names. [Migration table](docs/tools.md#migrate-from-01). Refresh tool discovery and update allowlists. No bearer change required.
 - Choose a model, location and sharing at session creation. Set project privacy and model defaults. List available models and configure an existing session without an agent turn.

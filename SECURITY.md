@@ -10,7 +10,8 @@
 - Keep the Pi data directory private. `roam-mcp/` stores the registry, readable bearer header files, tunnel keys, a local activity log and a SQLite database containing webhook signing secrets. Protect backups the same way. The repository does not need these files.
 - A workspace move changes inheritance. Review the preview for lost access, roles, invites and model or machine choices. Restoring, reading or subscribing to a session can resume work; sending or compacting can incur model usage.
 - Connected clients can read the installed Pi Roam guides and the README and docs of built-in plugins and this plugin. The docs tools don’t serve other installed plugins, host path metadata or arbitrary files.
-- Search returns entry coordinates, not raw snippets. The native index can match intermediate text that the message view omits. A hit can still reveal the presence of a term to someone with session Read.
+- Search returns authorized titles, paths, roles, times and entry coordinates, not raw snippets. The native index can match intermediate text that the message view omits. A hit can still reveal the presence of a term to someone with session Read.
+- Run diagnostics can quote transcript content. Treat them as sensitive. Review comments are shared with people present in the session; drafts are excluded. Reading repository data also requires native machine access.
 - Webhooks disclose event times and identifiers to their callback operator. See [session events](docs/events.md) for signing, expiry and retry behavior.
 
 ## If a credential leaks
