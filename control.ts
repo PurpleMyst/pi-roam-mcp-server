@@ -41,7 +41,13 @@ function socketAddress(dir: string) {
 		throw new Error("Long socket path. Set XDG_RUNTIME_DIR to the private folder used by Pi.");
 	const folder = join(runtime, "pi");
 	const link = join(folder, createHash("sha256").update(data).digest("hex").slice(0, 16));
-	if (!privateDirectory(statSync(runtime)) || !privateDirectory(lstatSync(folder)) || readlinkSync(link) !== data)
+	const { uid, mode } = statSync(runtime);
+	if (
+		uid !== process.getuid?.() ||
+		(mode & 0o077) !== 0 ||
+		!privateDirectory(lstatSync(folder)) ||
+		readlinkSync(link) !== data
+	)
 		throw new Error("Cannot verify Pi's private short socket link. Check the Pi directory and runtime folder.");
 	return join(link, "server.sock");
 }

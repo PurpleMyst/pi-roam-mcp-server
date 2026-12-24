@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -61,7 +61,15 @@ test(
 		const status = () => runCli(process.execPath, [cli, "--dir", data, "status"], { env: { XDG_RUNTIME_DIR: dir } });
 		for (kind of ["starting", "running"]) await assert.rejects(status(), { code: 1, stderr: /Pi is starting/ });
 		kind = "answer";
-		assert.match((await status()).stdout, /MCP: local/);
+		// The runtime parent must be private, but the client only needs traversal.
+		try {
+			await chmod(dir, 0o750);
+			await assert.rejects(status(), { code: 1, stderr: /private short socket link/ });
+			await chmod(dir, 0o500);
+			assert.match((await status()).stdout, /MCP: local/);
+		} finally {
+			await chmod(dir, 0o700);
+		}
 	},
 );
 
