@@ -2,7 +2,7 @@
 
 ## [0.3.0]
 
-**Release candidate — not yet published.** For npm 0.1 users, the [0.2 source changes](#020) below are included. Refresh tool discovery. Existing 0.2 tool names remain available.
+For npm 0.1 users, the [0.2 source changes](#020) below are included. Refresh tool discovery. Existing 0.2 tool names remain available.
 
 - Inspect workspace defaults and permissions, read native version-control reviews and withdraw your own open Questions. Approval forms stay read-only. VCS never falls back to the shell.
 - Get a main conversation key at creation when ready. Search with titles, paths and times; navigate filtered hits. Inspect failures and subagents without waking a worker. Busy runs report `working`.
