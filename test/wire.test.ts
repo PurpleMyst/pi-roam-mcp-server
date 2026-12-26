@@ -24,6 +24,20 @@ test("Roam MCP client discovers tools and events on classic and stateless protoc
 			assert.equal(hints("roam.docs.list")?.openWorldHint, false);
 			assert.equal(hints("roam.session.inspect")?.readOnlyHint, true);
 			assert.equal(hints("roam.workspace.rename")?.destructiveHint, false);
+			for (const name of ["thing.describe", "widget.state", "instructions.read", "board.read", "machine.list"])
+				assert.equal(hints(`roam.${name}`)?.readOnlyHint, true, name);
+			for (const name of ["widget.create", "widget.change_state", "board.create", "board.add"]) {
+				const effect = hints(`roam.${name}`);
+				assert.equal(effect?.readOnlyHint, false, name);
+				assert.equal(effect?.idempotentHint, false, name);
+				assert.equal(effect?.openWorldHint, name.startsWith("widget."), name);
+				assert.equal(effect?.destructiveHint, name === "widget.change_state", name);
+			}
+			assert.deepEqual(
+				tools.filter((t) => t.name.startsWith("roam.widget.")).map((t) => t.name),
+				["roam.widget.state", "roam.widget.create", "roam.widget.change_state"],
+			);
+			assert.ok(!hints("roam.thing.invoke") && !hints("roam.board.clear"));
 			// A transcript hold can resume the session worker, but doesn't delete anything.
 			assert.equal(hints("roam.conversation.read")?.readOnlyHint, false);
 			assert.equal(hints("roam.conversation.read")?.destructiveHint, false);

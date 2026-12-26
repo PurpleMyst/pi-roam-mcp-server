@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.0]
+
+**Release candidate — not yet published.** Refresh discovery and review client approvals. All 0.3 tools, identities, credentials and events remain.
+
+- Discover applicable tools by visible Thing or creatable kind with `roam.thing.describe`. Read individual Instructions and list machines without connecting.
+- Create project or session widgets, inspect version and state and change top-level keys. Widget HTML is active code. Native Read includes changing shared state, even for Viewers.
+- Create canvas boards, page through items by region and stacking position, and add drawings with caller-chosen IDs.
+- Use the exact home for new mutations. No generic invocation, widget source, frame control, submission automation or extra permission system. [Examples and retry rules](docs/tools.md#native-things).
+
 ## [0.3.0]
 
 For npm 0.1 users, the [0.2 source changes](#020) below are included. Refresh tool discovery. Existing 0.2 tool names remain available.

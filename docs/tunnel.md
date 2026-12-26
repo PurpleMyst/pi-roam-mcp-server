@@ -12,7 +12,7 @@ On Linux, Pi Roam can manage a private outbound tunnel per client. Complete [the
 
 2. Create a [dedicated tunnel](https://platform.openai.com/settings/organization/tunnels) for this client. Limit it to your ChatGPT user or intended workspace. The creator needs Tunnels Read + Manage. Create a [runtime key](https://platform.openai.com/settings/organization/api-keys) with Tunnels Read + Use. Do not use an admin key.
 
-3. In a private terminal, replace `tunnel_...` with the ID. Paste the runtime key at the hidden prompt. For automation, pass `--key-file PATH` pointing to an owned, regular private file (0600 or 0400, no symlinks). Use the matching 0.3 CLI and plugin: the CLI stages a private key, and the server promotes it only after checking the alias, tunnel ID, local files and executable. A refused setup preserves any earlier key.
+3. In a private terminal, replace `tunnel_...` with the ID. Paste the runtime key at the hidden prompt. For automation, pass `--key-file PATH` pointing to an owned, regular private file (0600 or 0400, no symlinks). Use the same version of the CLI and plugin: the CLI stages a private key, and the server promotes it only after checking the alias, tunnel ID, local files and executable. A refused setup preserves any earlier key.
 
    ```sh
    npx pi-roam-mcp-server \

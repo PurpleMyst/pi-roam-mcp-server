@@ -1,8 +1,8 @@
 {
 	"name": "purplemyst.mcp",
-	"version": "0.3.0",
+	"version": "0.4.0",
 	"title": "Pi Roam MCP Server",
-	"description": "Connect MCP clients to Pi Roam as separate people. Manage workspaces and sessions, collaborate and follow updates.",
+	"description": "Pi Roam MCP Server lets ChatGPT and other MCP clients act as separate people on your Pi, each with a name and roles of their own.",
 	"requires": [
 		"pi.sessions",
 		"pi.coding",

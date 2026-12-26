@@ -152,6 +152,15 @@ How do roles work in private places? Cite the guide.
 
 Dot can read Pi Roam’s own guides, built-in plugin docs and this server’s tool reference directly. Start with `roam.docs.read` and `pi:pi-roam`.
 
+### Check a project board
+
+```text
+Find the Storyboard canvas in the Android project. What’s shown
+in the first row of sketches? Don’t add or change anything.
+```
+
+Dot can read and draw on canvas boards, look up project instructions, list machines and work with shared widgets. Review the HTML before creating a widget: it runs for viewers. Even a Viewer can change its shared state. [Native Things and examples →](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/tools.md#native-things)
+
 ### Start with the right model
 
 ```text

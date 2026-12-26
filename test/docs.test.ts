@@ -86,6 +86,29 @@ test("discover the installed guides and read them by ID, never by path or from p
 	}
 });
 
+test("the installed Native Things examples work with actual project, session and Thing IDs", async (t) => {
+	const { call, workspace, server } = await fixture(t);
+	const { text } = await call("roam.docs.read", { doc: "purplemyst.mcp:tools", section: "Native Things" });
+	const project = await call("roam.project.create", { workspace, name: "Video", folder: server.home });
+	const { session } = await call("roam.session.create", { ...project, name: "Watch" });
+	const ids: Record<string, string> = { PROJECT_ID: project.workspace, SESSION_ID: session };
+	const [offer, lookup, create, change, read, add] = Array.from(
+		(text as string).matchAll(/```json\n([\s\S]*?)```/g),
+		([, json]) =>
+			() =>
+				JSON.parse(json, (_, value) =>
+					typeof value === "string" && Object.hasOwn(ids, value) ? ids[value] : value,
+				),
+	);
+	assert.deepEqual((await call("roam.thing.describe", offer())).tools, ["roam.widget.create"]);
+	ids.WIDGET_ID = (await call("roam.widget.create", create())).widget;
+	assert.equal((await call("roam.thing.describe", lookup())).home, project.workspace);
+	await call("roam.widget.change_state", change());
+	assert.equal((await call("roam.widget.state", read())).value.latest.title, "Cut 17");
+	ids.BOARD_ID = (await call("roam.board.create", { ...project, name: "Storyboard" })).board;
+	assert.deepEqual((await call("roam.board.add", add())).items, ["frame-1"]);
+});
+
 test("reference titles give introductions; consecutive parts reproduce the installed Markdown exactly", async (t) => {
 	const { call } = await fixture(t);
 	const doc = "pi:target-api";

@@ -1,4 +1,5 @@
 import {
+	type AnyKind,
 	type Ctx,
 	checkValue,
 	described,
@@ -86,6 +87,8 @@ function invalidAt(schema: Schema, error: string) {
 
 export type Tool = {
 	name: string;
+	// Discovery metadata, never a dispatch table. No tick means the workspace Make offer.
+	target?: { kind: AnyKind; tick?: string; home?: boolean };
 	description: string;
 	input: Schema;
 	readOnly?: boolean;

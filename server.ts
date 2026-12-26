@@ -20,6 +20,7 @@ import { roamMcp } from "./plugin.ts";
 import { protocol } from "./protocol.ts";
 import { sessionTools } from "./sessions.ts";
 import { canRead, observer, streamTools } from "./stream.ts";
+import { thingTools } from "./things.ts";
 import { type Call, type Persona, tool } from "./tools.ts";
 import { vcsTools } from "./vcs.ts";
 import { workshopTools } from "./workshop.ts";
@@ -39,6 +40,7 @@ export default defineFacet((host) => {
 			...docsTools,
 			...sessionTools,
 			...collabTools,
+			...thingTools(self),
 			...modelTools(self),
 			...decisionTools,
 			...streamTools,

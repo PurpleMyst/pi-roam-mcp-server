@@ -57,11 +57,7 @@ const NO_WORKSPACE = "Workspace unavailable or not permitted.";
 const NO_DOCUMENT = "Markdown document unavailable or not permitted.";
 
 // Use Workspace as the signed-in person. The native make checks access again at commit and records the maker.
-async function maker(
-	ctx: Call["ctx"],
-	workspace: WorkspaceId,
-	kind: typeof DocumentKind | typeof Project | typeof SessionWorkspace,
-) {
+export async function maker(ctx: Call["ctx"], workspace: WorkspaceId, kind: { name: KindName }) {
 	const place = withTicks(await checked(ctx.get(Workspace, { workspace }), NO_WORKSPACE), "make");
 	if (!place?.makes || !mayMake(place.makes.value, kind)) {
 		throw new ToolError("Cannot create this kind here. Check the workspace, Editor access and enabled plugins.");
@@ -251,6 +247,7 @@ export const collabTools: Tool[] = [
 	}),
 	tool({
 		name: "roam.document.create",
+		target: { kind: DocumentKind },
 		description:
 			"Create a live Markdown document in a workspace or session. Up to 2 MiB UTF-8. Never replay a create.",
 		input: obj({ workspace: workspaceId, name: nameField, markdown: opt(markdownField) }),
@@ -266,6 +263,7 @@ export const collabTools: Tool[] = [
 	}),
 	tool({
 		name: "roam.document.read",
+		target: { kind: DocumentKind, tick: "read" },
 		description:
 			"Read live Markdown. Offset and limit count code points. Page via next_offset; edits can shift pages.",
 		input: obj({
@@ -283,6 +281,7 @@ export const collabTools: Tool[] = [
 	}),
 	tool({
 		name: "roam.document.edit",
+		target: { kind: DocumentKind, tick: "write" },
 		description: "Edit live Markdown atomically. Each old must match once after prior edits, or nothing changes.",
 		input: obj({ ...target, edits: described(DocumentEdits, "1–100 ordered {old, new} exact text replacements.") }),
 		destructive: true,
@@ -297,6 +296,7 @@ export const collabTools: Tool[] = [
 	}),
 	tool({
 		name: "roam.document.write",
+		target: { kind: DocumentKind, tick: "write" },
 		description:
 			"Overwrite a whole Markdown document (≤2 MiB UTF-8). Can lose concurrent edits. Prefer roam.document.edit.",
 		input: obj({ ...target, markdown: markdownField }),
