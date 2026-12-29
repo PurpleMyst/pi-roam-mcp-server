@@ -1,9 +1,11 @@
-import { contribute, defineFacet, obj } from "@earendil-works/pi-roam/v1";
+import { allow, constant, defineFacet, deny, method, obj, type PersonId, SessionId } from "@earendil-works/pi-roam/v1";
+import { MENTIONS_MAX } from "@earendil-works/pi-roam/v1/mentions";
 import {
 	Authenticators,
 	Http,
 	type HttpRequest,
 	type HttpRoute,
+	Marked,
 	People,
 	PersonsRemoved,
 	ServerCommands,
@@ -14,6 +16,7 @@ import { decisionTools } from "./decisions.ts";
 import { docsTools } from "./docs.ts";
 import { openEvents } from "./events.ts";
 import { lifecycleTools } from "./lifecycle.ts";
+import { MentionFeed, mentionFields, type Report } from "./mentions.ts";
 import { modelTools } from "./models.ts";
 import { Peers } from "./peers.ts";
 import { roamMcp } from "./plugin.ts";
@@ -26,9 +29,58 @@ import { vcsTools } from "./vcs.ts";
 import { workshopTools } from "./workshop.ts";
 
 const path = roamMcp.route("mcp");
+const Bridge = roamMcp.local("bridge", {
+	version: 2,
+	params: {},
+	members: { mention: method(obj({ session: SessionId, ...mentionFields })) },
+});
+
+// Pi’s transcript resolves @labels on the page, not in the stored answer. Use the same longest
+// whole-word match in visible prose; code examples, links and quoted replies never send notifications.
+function addressed({ answer, labels }: Extract<Report, { answer: string }>) {
+	const people = new Set<PersonId>();
+	const markdown = new Marked();
+	labels.sort((a, b) => b.label.length - a.label.length);
+	markdown.walkTokens(markdown.lexer(answer), (token) => {
+		if (token.type === "blockquote" || token.type === "link" || token.type === "image") token.tokens = [];
+		if (token.type !== "text" || token.tokens) return;
+		const text = token.text;
+		const starts = /(?<![\p{L}\p{N}_])@/gu;
+		while (starts.exec(text)) {
+			const start = starts.lastIndex;
+			const found = labels.find(
+				({ label }) => text.startsWith(label, start) && !/^[\p{L}\p{N}_]/u.test(text.slice(start + label.length)),
+			);
+			if (!found) continue;
+			starts.lastIndex += found.label.length;
+			if (found.person) people.add(found.person);
+		}
+	});
+	return [...people].slice(0, MENTIONS_MAX);
+}
 
 export default defineFacet((host) => {
-	contribute(host, roamMcp.id("bridge"), (self) => {
+	host.serve(
+		MentionFeed,
+		(_params, _principal, { session }, self) => {
+			const bridge = self.get(Bridge, {});
+			return {
+				publish: async (report, ctx) => {
+					if ("actor" in report) return bridge.mention({ ...report, session }, ctx);
+					const people = addressed(report);
+					if (!people.length) return null;
+					return bridge.mention({ people, session, conversation: report.conversation, entry: report.entry }, ctx);
+				},
+			};
+		},
+		{
+			admit: (_params, principal) =>
+				constant(
+					principal.kind === "worker" ? allow({ session: principal.session }) : deny("Session workers only."),
+				),
+		},
+	);
+	host.serve(Bridge, (_params, self) => {
 		const catalog = [
 			tool({
 				name: "roam.person.self",
@@ -122,5 +174,11 @@ export default defineFacet((host) => {
 				[`OPTIONS ${path}`]: postOnly,
 			},
 		});
+		return {
+			mention: async (report) => {
+				await bridge.value.events.mention(report);
+				return null;
+			},
+		};
 	});
 });

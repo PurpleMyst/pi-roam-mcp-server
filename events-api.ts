@@ -3,6 +3,8 @@ import type { Persona } from "./tools.ts";
 export const reasons = ["message", "answer", "working", "idle", "attention", "failed", "stopped"] as const;
 export type Reason = (typeof reasons)[number];
 export type Pulse = { id: string; reason: Reason; at: number; actor?: string; entry?: string; conversation?: string };
+// A committed message or explicitly addressed answer. Recipients never go on the wire.
+export type Mention = { session: string; conversation: string; entry: string; actor?: string; people: string[] };
 // more = another page is ready now; omit while waiting for an external acknowledgement.
 export type Snapshot = { cursor: string; updates: Pulse[]; more?: boolean };
 // Empty cursor = establish initial baseline only. Null = no access/missing; throw = transient, retry later.

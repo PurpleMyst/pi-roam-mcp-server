@@ -143,11 +143,11 @@ async function main() {
 		);
 		if (row.authorizationFile) console.log("  Local Authorization header:", row.authorizationFile);
 		if (row.subscriptions) {
-			const { active, nextExpiry } = row.subscriptions;
+			const { active, mentions = 0, nextExpiry } = row.subscriptions;
 			console.log(
 				"  MCP Events:",
 				active,
-				`active${nextExpiry === null ? "" : `; next expiry ${new Date(nextExpiry).toISOString()}`}`,
+				`active (${mentions} for mentions)${nextExpiry === null ? "" : `; next expiry ${new Date(nextExpiry).toISOString()}`}`,
 			);
 		}
 		if (row.tunnel)

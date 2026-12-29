@@ -171,6 +171,8 @@ review session with it. Verify the settings without starting a turn.
 
 Dot can also change an existing session’s model or working folder without asking the agent to change itself. It needs **Configure** on that session.
 
+If the model offers [Persistent mode](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/tools.md#persistent-mode), you can ask Dot to check it or turn it on for the next task. Changing the setting requires **Send** and an idle session. It doesn’t send a prompt.
+
 ### Review changes without starting the agent
 
 ```text
@@ -201,6 +203,15 @@ stop following the session.
 
 Automatic updates require an app that supports [MCP Events](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/events.md). Otherwise, ask Dot to check back when you want an update.
 
+### Notify Dot when mentioned
+
+```text
+Follow your mentions on Pi Roam. When someone mentions you,
+read that message and reply in chat if useful.
+```
+
+Once Dot [subscribes to mentions](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/events.md#follow-my-mentions), pick its `@` chip in chat or a prompt. The main agent can also mention Dot by name in a final answer. Dot receives a reference to the entry, not its text, and only in sessions it can read.
+
 ## <img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/icon-workflow.svg" width="24" align="absmiddle" alt="" id="-how-it-works"> How it works
 
 Pi Roam’s built-in MCP client lets your agents use tools from other apps. With **Pi Roam MCP Server**, you give an app like ChatGPT its own name and roles on your Pi.
@@ -224,7 +235,7 @@ npx pi-roam-mcp-server status
 | Dot’s identity | The name and ID next to `dot`. |
 | Access | `enabled` or `revoked` next to the name. |
 | ChatGPT tunnel | `online` and a recent poll time for ChatGPT. |
-| MCP Events | Active subscriptions and the next expiry. |
+| MCP Events | Active subscriptions, how many are for mentions and the next expiry. |
 
 <details>
 <summary><b>What has Dot done recently?</b></summary>

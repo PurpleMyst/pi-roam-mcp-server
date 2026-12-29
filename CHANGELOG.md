@@ -2,12 +2,14 @@
 
 ## [0.4.0]
 
-**Release candidate — not yet published.** Refresh discovery and review client approvals. All 0.3 tools, identities, credentials and events remain.
+Refresh discovery and review client approvals. All 0.3 tools, identities, credentials and session subscriptions remain.
 
 - Discover applicable tools by visible Thing or creatable kind with `roam.thing.describe`. Read individual Instructions and list machines without connecting.
 - Create project or session widgets, inspect version and state and change top-level keys. Widget HTML is active code. Native Read includes changing shared state, even for Viewers.
 - Create canvas boards, page through items by region and stacking position, and add drawings with caller-chosen IDs.
 - Use the exact home for new mutations. No generic invocation, widget source, frame control, submission automation or extra permission system. [Examples and retry rules](docs/tools.md#native-things).
+- Read or change [Persistent mode](docs/tools.md#persistent-mode) on the inspected main conversation when the model offers it. Changing it requires Send and an idle main.
+- Follow [your own mentions](docs/events.md#follow-my-mentions) with `roam.mentioned`. Native person chips and main-agent `@name` mentions in final answers deliver signed entry references, not message content. `status` shows how many subscriptions follow mentions.
 
 ## [0.3.0]
 

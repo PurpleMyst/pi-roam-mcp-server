@@ -10,6 +10,10 @@ pnpm test
 
 The checks cover TypeScript, Biome and `pi-roam plugin check`. Tests use real temporary Pi servers with isolated homes and a faux model. They exercise authorization, sender identity, transcript catch-up, request eligibility and webhook signatures. They do not talk to a live ChatGPT account.
 
+## Optional Persistent mode checks
+
+To exercise the native switch, point `PRMS_PCC` and `PRMS_PCP` at the plugin directories for PCC (`@howaboua/pi-roam-codex-conversion`) and Howaboua Codex (`@howaboua/pi-roam-codex-provider`) when running `pnpm test`. Use trusted, unpacked plugins with their dependencies installed, not Pi data directories. Without them the suite still tests a stock Pi and permission refusals.
+
 ## Optional Linux tunnel checks
 
 Install a trusted `tunnel-client` executable and `/usr/bin/setpriv`. Version 0.0.23 was tested. The optional tests use a local proxy and a loopback control-plane stand-in with a dummy key.

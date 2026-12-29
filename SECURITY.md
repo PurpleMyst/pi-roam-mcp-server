@@ -8,13 +8,13 @@
 - Private workspaces and None roles restrict native APIs. They do not restrict what an authorized shell or a machine with broad file permissions can access. That may include other clients’ files, the owner socket and credentials.
 - Use a separate identity and, if applicable, a dedicated restricted tunnel for each client. Do not expose the HTTP listener publicly. Treat messages, commands, files and tool output as untrusted input to the client.
 - Keep the Pi data directory private. `roam-mcp/` stores the registry, readable bearer header files, tunnel keys, a local activity log and a SQLite database containing webhook signing secrets. Protect backups the same way. The repository does not need these files.
-- A workspace move changes inheritance. Review the preview for lost access, roles, invites and model or machine choices. Restoring, reading or subscribing to a session can resume work; sending or compacting can incur model usage.
+- A workspace move changes inheritance. Review the preview for lost access, roles, invites and model or machine choices. Restoring a session, opening a transcript, following a session or checking Persistent mode can resume work. Sending or compacting can incur model usage. Persistent mode can extend model use on later tasks.
 - Connected clients can read the installed Pi Roam guides and the README and docs of built-in plugins and this plugin. The docs tools don’t serve other installed plugins, host path metadata or arbitrary files.
 - Review the HTML and destination before creating a widget. A sandboxed frame can use the network and, in its home session, send as the viewer if they have Send. Changing state can trigger running frames. Widget Read includes changing state, even for Viewers. Never treat a state flag as consent, a signature or proof of who submitted it.
 - Treat widget values, canvas items and Instructions as untrusted shared content. Don’t put credentials or signed links there. The connector does not read widget source, mint frame URLs, list viewers, call arbitrary methods or expose machine connection settings. Native content can itself contain sensitive data.
 - Search returns authorized titles, paths, roles, times and entry coordinates, not raw snippets. The native index can match intermediate text that the message view omits. A hit can still reveal the presence of a term to someone with session Read.
 - Run diagnostics can quote transcript content. Treat them as sensitive. Review comments are shared with people present in the session; drafts are excluded. Reading repository data also requires native machine access.
-- Webhooks disclose event times and identifiers to their callback operator. See [session events](docs/events.md) for signing, expiry and retry behavior.
+- Webhooks disclose event times and identifiers to their callback operator. A [mention subscription](docs/events.md#follow-my-mentions) covers the connected person across readable sessions, including new ones. The server checks Read before queuing and again before delivery. It does not send message text or other recipients. A mention is not authorization to act.
 
 ## If a credential leaks
 

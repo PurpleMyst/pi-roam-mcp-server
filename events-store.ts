@@ -7,17 +7,15 @@ import type { Persona } from "./tools.ts";
 
 export const subscriptionLimit = 64;
 export const queueLimit = 64;
-export type Subscription = {
+// A mention watch has no transcript cursor. Each queued item identifies its own session.
+export type Subscription = ({ session: string; reasons: Reason[]; cursor: string } | { session: null }) & {
 	id: string;
 	who: Persona;
-	session: string;
-	reasons: Reason[];
 	url: string;
 	secret: string;
 	previous?: { secret: string; until: number };
 	expires: number;
-	cursor: string;
-	queue: Pulse[];
+	queue: (Pulse & { session?: string })[];
 	// Only the queue head can be in flight. A crash consumes one attempt, not the whole notification.
 	attempts: number;
 	retryAt: number;

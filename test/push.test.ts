@@ -14,7 +14,11 @@ import { DatabaseSync } from "node:sqlite";
 import { duplexPair } from "node:stream";
 import { type TestContext, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import type { PersonId } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as ctx, type PersonId, type SessionId } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { mentionPart, PartyMention } from "@earendil-works/pi-roam/v1/mentions";
+import { AgentConversation, type SendPart } from "@earendil-works/pi-roam/v1/sessions";
+import { testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import { control } from "../control.ts";
 import { openEvents } from "../events.ts";
 import type { Observe, Pulse } from "../events-api.ts";
@@ -30,6 +34,7 @@ const delivery = {
 	secret: `whsec_${key.toString("base64")}`,
 };
 const subscription = { name, delivery, arguments: { session: "s1", reasons: ["message", "answer"] }, cursor: null };
+const mentions = { name: "roam.mentioned", delivery, arguments: {} };
 
 type Post = { headers: IncomingHttpHeaders; raw: string; body: Record<string, unknown> };
 function signed(post: Post, sub: string, ...keys: Buffer[]) {
@@ -99,6 +104,7 @@ test("MCP follows someone else’s existing session; only new signed metadata le
 	const { peers } = await control(server.dataDir, { action: "status" });
 	assert.deepEqual(peers.find((p) => p.person === person)?.subscriptions, {
 		active: 1,
+		mentions: 0,
 		nextExpiry: Date.parse(result.refreshBefore),
 	});
 	const verify = calls[0];
@@ -137,6 +143,90 @@ test("MCP follows someone else’s existing session; only new signed metadata le
 			.result,
 		{},
 	);
+});
+
+test("mentions follow native chips and final @names, not examples, echoes or private sessions", async (t) => {
+	const { server, person, workspace, owner, rpc, call } = await fixture(t);
+	const other = await connectTo(server, "other", "Reviewer Two");
+	const script = [
+		"Reply to @Reviewer.",
+		"@Reviewer Two, not x@Reviewer or @Reviewer2 or `@Reviewer`.\n\n> @Reviewer\n\n```\n@Reviewer\n```",
+		"Ask @Reviewer about the other project.",
+		"**@Lead Reviewer**, please review. Thanks, @Lead Reviewer!",
+		"Please review, @Reviewer.",
+	];
+	const provider = await testModelProvider(server, { workspace, by: owner, script }, ctx);
+	const model = { provider, model: "faux-1", thinking: "off" };
+	const { calls, receiver } = callback(t);
+	assert.ok((await rpc("events/list")).result.events.some((event: { name: string }) => event.name === mentions.name));
+	const { result, error } = await rpc("events/subscribe", mentions);
+	assert.equal(error, undefined);
+	const { peers } = await control(server.dataDir, { action: "status" });
+	assert.equal(peers.find((p) => p.person === person)?.subscriptions?.mentions, 1);
+	const chip = mentionPart(PartyMention, { kind: "person", person }, "Reviewer");
+	const elsewhere = mentionPart(PartyMention, { kind: "person", person: other.person }, "Reviewer");
+	async function send(
+		target: { session: SessionId; conversation: ConversationKey },
+		to: "people" | "agent",
+		...parts: SendPart[]
+	) {
+		await server.host.root(
+			async (root) => {
+				const native = await root.get(AgentConversation, target);
+				await native.submit!({ to, parts, whenBusy: "followUp", requestId: crypto.randomUUID() }, root);
+			},
+			ctx,
+			{ principal: owner },
+		);
+	}
+	const create = (shared: boolean) => other.call("roam.session.create", { workspace, name: "Secret", shared, model });
+	await send(await create(false), "people", chip);
+	const chat = await create(true);
+	await send(chat, "people", "@Reviewer ", elsewhere);
+	await send(chat, "people", chip, " secret chat ", chip);
+	const prompt = await create(true);
+	// Answering the subscriber by name must not create a feedback loop.
+	await call("roam.conversation.send", { ...prompt, text: "My own prompt", request_id: "echo" });
+	await send(prompt, "agent", "Secret question for ", chip);
+	const waitFor = async (count: number) => {
+		const signal = AbortSignal.timeout(20_000);
+		while (calls.length < count + 1) await once(receiver, "delivery", { signal });
+	};
+	await waitFor(2);
+	// The newest input chip wins over a person with a matching display name.
+	await send(prompt, "agent", "Someone else: ", elsewhere);
+	await send(prompt, "agent", "Ask ", mentionPart(PartyMention, { kind: "person", person }, "Lead Reviewer"));
+	await waitFor(4);
+	await send(prompt, "agent", "Back to ", chip);
+	await waitFor(6);
+	// No previous chip: resolve the answer against the session’s own list of people.
+	const fresh = await create(true);
+	await send(fresh, "agent", "Request a review");
+	await waitFor(7);
+	const expected = [
+		[chat, "message", "@Reviewer secret chat @Reviewer"],
+		[prompt, "message", "Secret question for @Reviewer"],
+		[prompt, "message", "Ask @Lead Reviewer"],
+		[prompt, "answer", script[3]],
+		[prompt, "message", "Back to @Reviewer"],
+		[prompt, "answer", script[4]],
+		[fresh, "answer", script[0]],
+	] as const;
+	for (const [i, [target, reason, text]] of expected.entries()) {
+		const post = calls[i + 1];
+		signed(post, result.id, key);
+		const data = post.body.data as { entry: string };
+		assert.equal(post.body.name, mentions.name);
+		assert.deepEqual(data, {
+			...target,
+			entry: data.entry,
+			reason,
+			...(reason === "message" && { actor: owner.person }),
+		});
+		const read = await call("roam.conversation.read", { ...target, entry: data.entry });
+		assert.equal(read.entries[0].text, text);
+	}
+	assert.equal(calls.length, expected.length + 1);
 });
 
 /** Keep clock, transcript and permission under the test's control across process-like reopenings. */
@@ -188,6 +278,38 @@ function setup(t: TestContext, observe?: Observe) {
 		stop: (person = who) => events.request(person, "events/unsubscribe", subscription),
 	};
 }
+
+test("mentions belong to the subscriber; losing Read even during TLS drops only that session's event", async (t) => {
+	const observe = t.mock.fn(async () => null);
+	const env = setup(t, observe);
+	const { subscribe, tick, calls, state, settings, reopen } = env;
+	await assert.rejects(subscribe({ ...mentions, arguments: { person: "other" } }), { code: -32602 });
+	const { id } = await subscribe(mentions);
+	const ping = (session: string, actor?: string) =>
+		env.events.mention({ people: [who.person], session, actor, conversation: "1", entry: "2" });
+	await ping("echo", who.person);
+	state.permitted = false;
+	await ping("private");
+	state.permitted = true;
+	await ping("revoked");
+	settings.connect = () => {
+		state.permitted = false;
+	};
+	await tick();
+	settings.connect = () => {};
+	state.permitted = true;
+	await ping("shared");
+	reopen();
+	assert.equal((await subscribe(mentions)).id, id);
+	await tick(5000);
+	assert.deepEqual(
+		calls.filter((c) => c.body.eventId).map((c) => c.body.data),
+		[{ session: "shared", reason: "answer", conversation: "1", entry: "2" }],
+	);
+	await env.events.request(who, "events/unsubscribe", mentions);
+	assert.equal(env.events.stats(who.person).active, 0);
+	assert.equal(observe.mock.callCount(), 0);
+});
 
 test("refuses broad filters, invalid secrets, unreadable sessions, private addresses and false callback proofs", async (t) => {
 	const { settings, state, subscribe, dials, calls, tick } = setup(t);
@@ -257,7 +379,7 @@ test("subscription caps hold at commit, preserve renewals and leave another pers
 	assert.equal(last.filter((r) => r.status === "fulfilled").length, 1);
 	reopen();
 	await assert.rejects(add(34), { code: -32603 });
-	assert.deepEqual(env.events.stats(who.person), { active: 32, nextExpiry: Date.now() + 2000 });
+	assert.deepEqual(env.events.stats(who.person), { active: 32, mentions: 0, nextExpiry: Date.now() + 2000 });
 	assert.equal((await subscribe()).id, first.id);
 	const other = { ...who, person: "other" as PersonId };
 	await subscribe({}, other);
@@ -265,7 +387,7 @@ test("subscription caps hold at commit, preserve renewals and leave another pers
 	env.events.revoke(who.person);
 	await assert.rejects(pendingRefresh, { code: -32015, data: { reason: "cancelled" } });
 	reopen();
-	assert.deepEqual(env.events.stats(who.person), { active: 0, nextExpiry: null });
+	assert.deepEqual(env.events.stats(who.person), { active: 0, mentions: 0, nextExpiry: null });
 	assert.equal(env.events.stats(other.person).active, 1);
 });
 

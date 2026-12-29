@@ -26,6 +26,7 @@ import { AgentConversation, ChatEntry } from "@earendil-works/pi-roam/v1/session
 import type { ConversationView, EntryId, EntryRecord, LiveState } from "@earendil-works/pi-roam/v1/worker";
 import { needsAttention } from "./decisions.ts";
 import type { Observe, Pulse, Reason, Snapshot } from "./events-api.ts";
+import { answerText } from "./mentions.ts";
 import { diagnostic, displayName, openSession } from "./sessions.ts";
 import { type Call, checked, type Persona, sessionId, type Tool, ToolError, tool } from "./tools.ts";
 
@@ -174,7 +175,7 @@ function rowOf(item: EntryRecord): Row | undefined {
 		// Durable treats length as an answer. Don't show drafts from tool rounds or failed attempts.
 		if (stopReason !== "stop" && stopReason !== "length") return;
 		if (message.content.some((part) => part.type === "toolCall")) return;
-		const text = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
+		const text = answerText(message);
 		if (stopReason === "length") return { entry, kind: "answer", text, at, truncated: true };
 		if (text.trim()) return { entry, kind: "answer", text, at };
 	}

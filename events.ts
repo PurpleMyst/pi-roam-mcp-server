@@ -1,14 +1,24 @@
-// OpenAI MCP Events for Pi Roam. One ordered delivery worker per authenticated session subscription.
-import { EventError, type EventOptions, type Events } from "./events-api.ts";
-import { definition, event, grant, notifications, target, validSubscription } from "./events-protocol.ts";
-import { openStore, type Subscription, subscriptionLimit } from "./events-store.ts";
+// OpenAI MCP Events for Pi Roam. One ordered delivery worker per authenticated subscription.
+import { EventError, type EventOptions, type Events, type Mention } from "./events-api.ts";
+import {
+	definition,
+	event,
+	grant,
+	mentioned,
+	mentionPulse,
+	notifications,
+	target,
+	validSubscription,
+} from "./events-protocol.ts";
+import { openStore, queueLimit, type Subscription, subscriptionLimit } from "./events-store.ts";
 import { deliver, verifier } from "./events-webhook.ts";
 import type { Persona } from "./tools.ts";
 
 type Watch = { sub: Subscription; stop: AbortController; busy: boolean };
 type Pending = { id: string; person: string };
 type ManagedEvents = Events & {
-	stats(person: string): { active: number; nextExpiry: number | null };
+	mention(input: Mention): Promise<void>;
+	stats(person: string): { active: number; mentions: number; nextExpiry: number | null };
 	revoke(person: string): void;
 };
 const backoff = [1000, 2000, 4000];
@@ -29,7 +39,7 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 	for (const sub of initial) watch(sub);
 
 	// Publish only committed state. No awaits inside a change; refresh can replace keys while a worker is running.
-	function update(w: Watch, change: Partial<Subscription>) {
+	function update(w: Watch, change: Partial<Omit<Subscription, "session" | "id">> & { cursor?: string }) {
 		const next = { ...w.sub, ...change };
 		store.put(next);
 		w.sub = next;
@@ -62,9 +72,12 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 	}
 	async function readable(w: Watch) {
 		if (!active(w)) return false;
-		const permitted = await canRead(w.sub.who, w.sub.session);
-		if (!permitted) remove(w);
-		return active(w);
+		const session = w.sub.session ?? w.sub.queue[0]?.session;
+		if (!session) return false;
+		const permitted = await canRead(w.sub.who, session);
+		// Revoking one session doesn't cancel a person's other mentions.
+		if (!permitted && w.sub.session !== null) remove(w);
+		return permitted && active(w);
 	}
 	async function signingKeys(w: Watch) {
 		if (!(await readable(w))) return [];
@@ -82,6 +95,10 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 				continue;
 			}
 			if (retryAt > Date.now()) return;
+			if (w.sub.session === null && !(await readable(w))) {
+				if (active(w)) advance(w);
+				continue;
+			}
 			// Reserve an attempt *before* POST. Recovery may retry an ambiguous result with the same eventId,
 			// never indefinitely. A refresh during the handshake affects both signing and subsequent settlement.
 			const delay = backoff[attempts];
@@ -96,16 +113,18 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 				update(w, { retryAt: Date.now() + delay });
 				return;
 			}
-			if (outcome !== "accepted")
+			if (outcome !== "accepted" && outcome !== "cancelled")
 				console.warn("Pi Roam MCP Server: webhook delivery not confirmed; retiring notification.");
 			advance(w);
 		}
 	}
 	async function poll(w: Watch) {
+		if (!active(w)) return;
+		if (w.sub.previous && w.sub.previous.until <= Date.now()) update(w, { previous: undefined });
+		if (w.sub.session === null) return drain(w);
 		// Only one page in flight. Each cursor and queue commits before delivery or another read.
 		for (let i = 0; i < pagesPerTick; i++) {
 			if (!(await readable(w))) return;
-			if (w.sub.previous && w.sub.previous.until <= Date.now()) update(w, { previous: undefined });
 			if (w.sub.queue.length) return drain(w);
 			const { who, session, cursor } = w.sub;
 			const page = await observe(who, session, cursor);
@@ -162,16 +181,22 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 				if (w) remove(w);
 				throw new EventError(-32602, "Session unavailable or not readable.");
 			}
-			if (!(await canRead(who, next.session))) denied();
-			signal.throwIfAborted();
 			// Snapshot before the HTTPS handshake. A fast run can finish during verification.
 			// No subscription is published until the challenge and a fresh access check pass.
-			const baseline = await observe(who, next.session);
+			async function start() {
+				if (next.session === null) return next;
+				if (!(await canRead(who, next.session))) denied();
+				signal.throwIfAborted();
+				const baseline = await observe(who, next.session);
+				signal.throwIfAborted();
+				if (!baseline) return denied();
+				return { ...next, cursor: baseline.cursor };
+			}
+			const scope = await start();
 			signal.throwIfAborted();
-			if (!baseline) return denied();
 			await verify(who.person, next, secret, signal);
 			signal.throwIfAborted();
-			if (!(await canRead(who, next.session))) return denied();
+			if (next.session !== null && !(await canRead(who, next.session))) return denied();
 			signal.throwIfAborted();
 			const current = checkCapacity(next);
 			const now = Date.now();
@@ -179,9 +204,9 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 			if (current) {
 				const old = current.sub;
 				const previous = secret !== old.secret ? { secret: old.secret, until: now + 300_000 } : old.previous;
-				update(current, { ...next, secret, previous, expires });
+				update(current, { who: next.who, secret, previous, expires });
 			} else {
-				const sub = { ...next, secret, expires, cursor: baseline.cursor, queue: [], attempts: 0, retryAt: 0 };
+				const sub = { ...scope, secret, expires, queue: [], attempts: 0, retryAt: 0 };
 				store.put(sub);
 				watch(sub);
 			}
@@ -196,7 +221,7 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 			switch (method) {
 				case "events/list":
 					if (params.cursor != null) throw new EventError(-32602, "Event list has no further pages.");
-					return { events: [definition] };
+					return { events: [definition, mentioned] };
 				case "events/subscribe":
 					return subscribe(who, params);
 				case "events/unsubscribe": {
@@ -210,16 +235,38 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 					throw new EventError(-32601, "Method not found.");
 			}
 		},
+		async mention(input) {
+			// Snapshot recipients before yielding. A later subscription cannot receive earlier pings.
+			const recipients = new Set(input.people);
+			if (input.actor !== undefined) recipients.delete(input.actor);
+			const matches = [...watches.values()].filter(
+				({ sub }) => sub.session === null && recipients.has(sub.who.person),
+			);
+			await Promise.all(
+				matches.map(async (w) => {
+					if (!active(w) || !(await canRead(w.sub.who, input.session)) || !active(w)) return;
+					const pulse = mentionPulse(w.sub, input);
+					if (w.sub.queue.some((p) => p.id === pulse.id)) return;
+					if (w.sub.queue.length >= queueLimit) {
+						console.warn("Pi Roam MCP Server: mention queue full; dropping new notification.");
+						return;
+					}
+					update(w, { queue: [...w.sub.queue, pulse] });
+				}),
+			);
+		},
 		stats(person) {
 			let active = 0;
+			let mentions = 0;
 			let nextExpiry: number | null = null;
 			const now = Date.now();
 			for (const { sub } of watches.values()) {
 				if (sub.who.person !== person || sub.expires <= now) continue;
 				active++;
+				if (sub.session === null) mentions++;
 				if (nextExpiry === null || sub.expires < nextExpiry) nextExpiry = sub.expires;
 			}
-			return { active, nextExpiry };
+			return { active, mentions, nextExpiry };
 		},
 		revoke(person) {
 			cancelPending((p) => p.person === person);

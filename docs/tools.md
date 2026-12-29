@@ -6,7 +6,7 @@ Each person can start 20 calls per second, burst 120, shared across `tools/call`
 
 Invalid arguments point to the schema field (for example `/location/kind`), or its parent for an unknown field. No caller-supplied key or value is quoted. Follow the exact schema in `tools/list`.
 
-**Upgrading from 0.3 or 0.2 source?** Refresh discovery. All dotted names remain. Review [Native Things](#native-things) and client approvals. Select the input fields shown below rather than passing entire result objects. For the original underscore names, [migrate from 0.1](#migrate-from-01). No old name is an alias. [MCP Events](events.md) keeps the same event name.
+**Upgrading from 0.3 or 0.2 source?** Refresh discovery. All dotted names remain. Review [Native Things](#native-things), [Persistent mode](#persistent-mode) and client approvals. Select the input fields shown below rather than passing entire result objects. For the original underscore names, [migrate from 0.1](#migrate-from-01). No old name is an alias. [MCP Events](events.md) keeps `roam.session.updated` and adds `roam.mentioned` for your own mentions.
 
 ## Read Pi Roam’s own docs
 
@@ -127,6 +127,8 @@ Requires Move at both parents and Share on the moved place. Roam decides at comm
 | `roam.conversation.read` | Page through committed messages and final answers with native senders. Defaults to the newest page on main. |
 | `roam.conversation.send` | Post as yourself. Queue a prompt (default), steer the next step or post to people. |
 | `roam.conversation.stop` | Stop the main run current on arrival. Returns queued drafts to their senders. Never replay. |
+| `roam.conversation.persistent_get` | Read the main conversation’s [Persistent mode](#persistent-mode). Requires Read. |
+| `roam.conversation.persistent_set` | Turn Persistent mode on or off. Requires Send and an idle main conversation. |
 | `roam.conversation.compact` | Ask Roam to summarize earlier context. Requires Configure, `session` and inspected `conversation`. Optional `instructions`. Not a reset. |
 
 Choose a search hit by `session_name`, ancestor `path`, message `role` and `message_at`. Pass **only these three fields** to `roam.conversation.read`:
@@ -139,7 +141,7 @@ A jump requires the conversation and excludes `cursor`. The native index can lag
 
 Alongside `message` and `answer`, look for `[image]` in user text, `request`, `reply` and `request_status` markers with an ID (read separately through `roam.request.read`), `compaction` and `reset` boundaries, `aborted` and `error` with optional bounded `error_message`. An answer stopped by a length limit has `truncated: true`. Markers need not have a timestamp.
 
-For normal reads, save `cursor` for changes. For earlier history, pass `older` as the cursor. Keep the same session and conversation; follow `more` even on an empty visible page. Limits count native entries including omitted activity. Opening a transcript or subscribing can wake a worker and resume existing work. Read another accessible conversation by its key; send, stop and compact target main.
+For normal reads, save `cursor` for changes. For earlier history, pass `older` as the cursor. Keep the same session and conversation; follow `more` even on an empty visible page. Limits count native entries including omitted activity. Opening a transcript or subscribing to `roam.session.updated` can wake a worker and resume existing work. Read another accessible conversation by its key; send, stop and compact target main.
 
 To post a note to people, pass these arguments to `roam.conversation.send`:
 
@@ -158,6 +160,18 @@ To post a note to people, pass these arguments to `roam.conversation.send`:
 Use a fresh `request_id` (1–191 characters, no outer whitespace). Retry **only identical arguments** with the same person, key and explicit conversation. All modes share one native key. `accepted: true` refers to that **key**, not the text, requested `mode` or completion. `delivery: "new_or_duplicate"` means Roam did not distinguish insertion from replay. In 1.11, chat after a queued key can silently reuse the original submission; the reverse can be refused. Never switch modes or mint a new key to retry. Check the transcript if uncertain.
 
 Compaction can spend tokens. It waits for the task; a busy run can apply the summary later. `task_finished` does not prove a summary was applied (Stop may have canceled it). A timeout does not imply cancellation. Do not retry blindly.
+
+### Persistent mode
+
+Persistent mode lets an agent keep working on a goal over a longer period. It’s optional: the session’s model must offer it through PCC (`howaboua.pcc`) or Howaboua Codex (`howaboua.openai-responses`). This server installs neither plugin. An unavailable mode is not the same as `enabled: false`.
+
+Pass `session` and the current main `conversation` from `roam.session.inspect` to `roam.conversation.persistent_get`. To change it, pass the same pair and a boolean to `roam.conversation.persistent_set`:
+
+```json
+{ "session": "SESSION_ID", "conversation": "1", "enabled": true }
+```
+
+Both return `session`, `conversation` and `enabled`. Neither sends a prompt. Either can wake the worker and resume existing work. If the main changed or the outcome is uncertain, inspect and read the mode again before acting.
 
 ## Handle Questions
 
@@ -328,7 +342,7 @@ Find documents with `roam.thing.list` using `kind: "pi.markdown-documents.docume
 
 ## Migrate from 0.1
 
-Refresh the client’s catalog and update tool names in prompts, allowlists and automations. Reconnect if the previous definitions are still visible. No new identity or bearer is needed. The event name remains `roam.session.updated`. Do not replay old calls to migrate them.
+Refresh the client’s catalog and update tool names in prompts, allowlists and automations. Reconnect if the previous definitions are still visible. No new identity or bearer is needed. The session event remains `roam.session.updated`. Do not replay old calls to migrate them.
 
 | Old name | New name |
 | --- | --- |

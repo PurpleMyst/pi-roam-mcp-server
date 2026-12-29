@@ -5,6 +5,7 @@
 	"description": "Pi Roam MCP Server lets ChatGPT and other MCP clients act as separate people on your Pi, each with a name and roles of their own.",
 	"requires": [
 		"pi.sessions",
+		"pi.mentions",
 		"pi.coding",
 		"pi.markdown-documents",
 		"pi.providers",

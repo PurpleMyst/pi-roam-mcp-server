@@ -103,7 +103,7 @@ type Connection = {
 	authorizationFile: string | null;
 	tunnel: string | null;
 	health?: { state: string; lastPoll: string | null } | null;
-	subscriptions?: { active: number; nextExpiry: number | null };
+	subscriptions?: { active: number; mentions?: number; nextExpiry: number | null };
 };
 type History = { activity: { person: string; alias?: string; operation: string; ok: boolean; at: string }[] };
 type Status = { url: string; peers: Connection[] };

@@ -153,7 +153,8 @@ async function post({ target, eventId, body, challenge, attempt, cancel, keys }:
 		async function signAndSend() {
 			const secrets = await keys();
 			signal.throwIfAborted();
-			if (req.destroyed || !secrets.length) throw endpointError("cancelled");
+			if (!secrets.length) throw endpointError("cancelled");
+			if (req.destroyed) throw endpointError("network_error");
 			const time = String(Math.floor(Date.now() / 1000));
 			const signatures = secrets.map((secret) => {
 				const hmac = createHmac("sha256", Buffer.from(secret.slice(6), "base64"));
@@ -233,6 +234,7 @@ export async function deliver(
 		if (status >= 500 || status === 408 || status === 425 || status === 429) return "retry";
 		return "rejected";
 	} catch (error) {
+		if (error instanceof EventError && error.data?.reason === "cancelled") return "cancelled";
 		return error instanceof EventError && error.data?.reason === "blocked_address" ? "gone" : "retry";
 	}
 }

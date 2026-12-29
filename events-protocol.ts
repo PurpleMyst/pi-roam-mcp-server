@@ -1,6 +1,6 @@
 // Public MCP schema, canonical subscription identity, and the complete allow-list for outbound metadata.
 import { createHash } from "node:crypto";
-import { EventError, type Pulse, type Reason, reasons } from "./events-api.ts";
+import { EventError, type Mention, type Pulse, type Reason, reasons } from "./events-api.ts";
 import { queueLimit, type Subscription } from "./events-store.ts";
 import { callbackURL, validSecret } from "./events-webhook.ts";
 import type { Persona } from "./tools.ts";
@@ -49,11 +49,30 @@ export const definition = {
 	},
 };
 
+export const mentioned = {
+	name: "roam.mentioned",
+	description:
+		"Notify me when someone mentions my connected person in a chat or prompt, or the main agent uses my @name in a final answer. Read the indicated entry with roam.conversation.read. No message content, self-mentions or ordinary replies.",
+	delivery: ["webhook"],
+	inputSchema: { type: "object", properties: {}, additionalProperties: false },
+	payloadSchema: {
+		type: "object",
+		required: ["session", "conversation", "entry", "reason"],
+		additionalProperties: false,
+		properties: {
+			...definition.payloadSchema.properties,
+			reason: { type: "string", enum: ["message", "answer"] },
+		},
+	},
+};
+
 function digest(...parts: unknown[]) {
 	return createHash("sha256").update(JSON.stringify(parts)).digest("base64url");
 }
-function identity(who: Persona, url: string, session: string, filter: Reason[]) {
-	return `sub_${digest(who.person, url, definition.name, session, filter)}`;
+function identity(who: Persona, url: string, scope: { session: string; reasons: Reason[] } | { session: null }) {
+	return scope.session === null
+		? `sub_${digest(who.person, url, mentioned.name)}`
+		: `sub_${digest(who.person, url, definition.name, scope.session, scope.reasons)}`;
 }
 function object(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -71,9 +90,12 @@ function validReasons(value: unknown): value is Reason[] {
 	);
 }
 
-/** Normalize both argument order and the order of the reasons set. Secret and expiration are not identity. */
-export function target(who: Persona, params: Record<string, unknown>) {
-	const { name, arguments: args, delivery } = params;
+function scopeOf({ name, arguments: args = {} }: Record<string, unknown>) {
+	if (name === mentioned.name) {
+		if (!object(args) || Object.keys(args).length)
+			throw new EventError(-32602, "roam.mentioned takes no arguments; it follows only the connected person.");
+		return { session: null };
+	}
 	if (
 		name !== definition.name ||
 		!object(args) ||
@@ -86,11 +108,16 @@ export function target(who: Persona, params: Record<string, unknown>) {
 			"Supply roam.session.updated, a single session ID and optionally a nonempty set of reasons from events/list.",
 		);
 	}
+	return { session: args.session, reasons: [...(args.reasons ?? reasons)].sort() };
+}
+
+/** Normalize both argument order and the order of the reasons set. Secret and expiration are not identity. */
+export function target(who: Persona, params: Record<string, unknown>) {
+	const scope = scopeOf(params);
+	const { delivery } = params;
 	if (!object(delivery) || delivery.mode !== "webhook") throw new EventError(-32602, "Expected webhook delivery.");
 	const url = callbackURL(delivery.url).href;
-	const filter = [...(args.reasons ?? reasons)].sort();
-	const id = identity(who, url, args.session, filter);
-	return { id, url, who: { person: who.person, name: who.name }, session: args.session, reasons: filter };
+	return { id: identity(who, url, scope), url, who: { person: who.person, name: who.name }, ...scope };
 }
 
 export function grant(params: Record<string, unknown>) {
@@ -108,7 +135,7 @@ export function grant(params: Record<string, unknown>) {
 function metadata({ reason, actor, entry, conversation }: Pulse) {
 	return { reason, actor, entry, conversation };
 }
-export function notifications(sub: Subscription, updates: Pulse[]) {
+export function notifications(sub: Subscription & { session: string }, updates: Pulse[]) {
 	const queue = new Map<string, Pulse>();
 	for (const pulse of updates) {
 		if (!sub.reasons.includes(pulse.reason)) continue;
@@ -117,13 +144,18 @@ export function notifications(sub: Subscription, updates: Pulse[]) {
 	}
 	return [...queue.values()];
 }
+export function mentionPulse(sub: Subscription, { session, conversation, entry, actor }: Mention) {
+	const id = `evt_${digest(sub.id, session, conversation, entry)}`;
+	const reason: Reason = actor === undefined ? "answer" : "message";
+	return { id, at: Date.now(), session, conversation, entry, reason, actor };
+}
 export function event(sub: Subscription) {
 	const pulse = sub.queue[0];
 	return {
 		eventId: pulse.id,
-		name: definition.name,
+		name: sub.session === null ? mentioned.name : definition.name,
 		timestamp: new Date(pulse.at).toISOString(),
-		data: { session: sub.session, ...metadata(pulse) },
+		data: { session: sub.session ?? pulse.session, ...metadata(pulse) },
 		cursor: null,
 	};
 }
@@ -134,17 +166,18 @@ export function validSubscription(s: Subscription) {
 		typeof s.who.person === "string" &&
 		!!s.who.person &&
 		typeof s.who.name === "string" &&
-		validSession(s.session) &&
-		validReasons(s.reasons) &&
+		(s.session === null ||
+			(validSession(s.session) &&
+				validReasons(s.reasons) &&
+				typeof s.cursor === "string" &&
+				s.cursor.length > 0 &&
+				s.cursor.length <= 65_536)) &&
 		s.url === callbackURL(s.url).href &&
-		s.id === identity(s.who, s.url, s.session, s.reasons) &&
+		s.id === identity(s.who, s.url, s) &&
 		validSecret(s.secret) &&
 		(s.previous === undefined || (validSecret(s.previous.secret) && Number.isSafeInteger(s.previous.until))) &&
 		Number.isSafeInteger(s.expires) &&
 		Math.abs(s.expires) <= 8.64e15 &&
-		typeof s.cursor === "string" &&
-		s.cursor.length > 0 &&
-		s.cursor.length <= 65_536 &&
 		Number.isSafeInteger(s.attempts) &&
 		s.attempts >= 0 &&
 		Number.isSafeInteger(s.retryAt) &&
@@ -156,7 +189,13 @@ export function validSubscription(s: Subscription) {
 				/^evt_[\w-]{43}$/.test(p.id) &&
 				Number.isFinite(p.at) &&
 				Math.abs(p.at) <= 8.64e15 &&
-				s.reasons.includes(p.reason) &&
+				(s.session === null
+					? validSession(p.session) &&
+						!!p.entry &&
+						!!p.conversation &&
+						p.actor !== s.who.person &&
+						p.reason === (p.actor === undefined ? "answer" : "message")
+					: s.reasons.includes(p.reason)) &&
 				[p.actor, p.entry, p.conversation].every(
 					(value) => value === undefined || (typeof value === "string" && metadataID.test(value)),
 				),

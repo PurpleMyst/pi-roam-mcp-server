@@ -107,7 +107,7 @@ npx pi-roam-mcp-server activity
 npx pi-roam-mcp-server --help
 ```
 
-`status` shows the address, live display names, person IDs, credential paths, tunnel health, active subscriptions and next expiry (`subscriptions.nextExpiry` in epoch milliseconds, or null). It never prints keys or callback URLs. `activity` shows the last 50 recorded calls across one log rotation, including alias and result, not arguments, prompts or output. Rate-limited calls and event discovery aren’t logged. A successful call doesn’t mean the agent has finished. Add `--json` for scripts.
+`status` shows the address, live display names, person IDs, credential paths, tunnel health, active subscriptions and next expiry (`subscriptions.nextExpiry` in epoch milliseconds, or null). Of those active subscriptions, `subscriptions.mentions` counts [mention watches](events.md#follow-my-mentions). It never prints keys or callback URLs. `activity` shows the last 50 recorded calls across one log rotation, including alias and result, not arguments, prompts or output. Rate-limited calls and event discovery aren’t logged. A successful call doesn’t mean the agent has finished. Add `--json` for scripts.
 
 ### Replace a credential
 
