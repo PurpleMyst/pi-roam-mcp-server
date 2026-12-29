@@ -27,10 +27,12 @@ jobs:
         with:
           node-version: '26.15.1'
           package-manager-cache: false
-          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
-      - run: npm ci --ignore-scripts
-      - run: npm run check
-      - run: npm test
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          cache: ${{ github.ref_type != 'tag' }}
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm run check
+      - run: pnpm test
       - name: Check the packaged plugin and CLI
         shell: bash
         run: |

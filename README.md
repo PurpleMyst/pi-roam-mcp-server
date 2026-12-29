@@ -301,9 +301,9 @@ Building your own client? See the [tool reference](https://github.com/PurpleMyst
 ## <img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/icon-users-round.svg" width="24" align="absmiddle" alt="" id="-contributing"> Contributing
 
 ```sh
-npm ci --ignore-scripts
-npm run check
-npm test
+pnpm install --frozen-lockfile
+pnpm run check
+pnpm test
 ```
 
 [Development and tests](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/CONTRIBUTING.md) · [Changelog](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/CHANGELOG.md)

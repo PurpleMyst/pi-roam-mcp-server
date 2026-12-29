@@ -1,6 +1,7 @@
 {
 	"name": "pi-roam-mcp-server",
 	"version": "0.4.0",
+	"packageManager": "pnpm@12.30.1",
 	"description": "Pi Roam MCP Server lets ChatGPT and other MCP clients act as separate people on your Pi, each with a name and roles of their own.",
 	"license": "MIT",
 	"author": "PurpleMyst",
