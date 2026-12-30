@@ -51,11 +51,25 @@ const Bridge = roamMcp.local("bridge", {
 // whole-word match in visible prose; code examples, links and quoted replies never send notifications.
 function addressed({ answer, labels }: Extract<Report, { answer: string }>) {
 	const people = new Set<PersonId>();
-	const markdown = new Marked();
+	// Let Marked consume paired inline quotations as a unit, including any emphasis inside.
+	const markdown = new Marked({
+		extensions: [
+			{
+				name: "quotation",
+				level: "inline",
+				start: (src) => src.search(/["'“‘«]/),
+				tokenizer(src, tokens) {
+					if (src.startsWith("'") && /[\p{L}\p{N}]$/u.test(tokens.at(-1)?.raw ?? "")) return;
+					const raw = /^(?:"[^"\n]*"|'[^'\n]*'(?![\p{L}\p{N}])|“[^“”\n]*”|‘[^‘’\n]*’|«[^«»\n]*»)/u.exec(src)?.[0];
+					if (raw) return { type: "quotation", raw };
+				},
+			},
+		],
+	});
 	labels.sort((a, b) => b.label.length - a.label.length);
 	markdown.walkTokens(markdown.lexer(answer), (token) => {
 		if (token.type === "blockquote" || token.type === "link" || token.type === "image") token.tokens = [];
-		if (token.type !== "text" || token.tokens) return;
+		if (token.type !== "text" || token.tokens || token.escaped) return;
 		const text = token.text;
 		const starts = /(?<![\p{L}\p{N}_])@/gu;
 		while (starts.exec(text)) {

@@ -39,7 +39,10 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 	for (const sub of initial) watch(sub);
 
 	// Publish only committed state. No awaits inside a change; refresh can replace keys while a worker is running.
-	function update(w: Watch, change: Partial<Omit<Subscription, "session" | "id">> & { cursor?: string }) {
+	function update(
+		w: Watch,
+		change: Partial<Omit<Subscription, "session" | "id">> & { cursor?: string; recent?: string[] },
+	) {
 		const next = { ...w.sub, ...change };
 		store.put(next);
 		w.sub = next;
@@ -85,7 +88,11 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 		return previous && previous.until > Date.now() ? [secret, previous.secret] : [secret];
 	}
 	function advance(w: Watch) {
-		update(w, { queue: w.sub.queue.slice(1), attempts: 0, retryAt: 0 });
+		const { sub } = w;
+		// Commit replay protection with the dequeue, including across renewals and process restarts.
+		const retired =
+			sub.session === null ? { recent: [...(sub.recent ?? []), sub.queue[0].id].slice(-queueLimit) } : {};
+		update(w, { queue: sub.queue.slice(1), attempts: 0, retryAt: 0, ...retired });
 	}
 	async function drain(w: Watch) {
 		while (active(w) && w.sub.queue.length) {
@@ -246,7 +253,12 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 				matches.map(async (w) => {
 					if (!active(w) || !(await canRead(w.sub.who, input.session)) || !active(w)) return;
 					const pulse = mentionPulse(w.sub, input);
-					if (w.sub.queue.some((p) => p.id === pulse.id)) return;
+					if (
+						w.sub.session !== null ||
+						w.sub.recent?.includes(pulse.id) ||
+						w.sub.queue.some((p) => p.id === pulse.id)
+					)
+						return;
 					if (w.sub.queue.length >= queueLimit) {
 						console.warn("Pi Roam MCP Server: mention queue full; dropping new notification.");
 						return;

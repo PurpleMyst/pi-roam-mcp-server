@@ -26,7 +26,7 @@ import { AgentConversation, ChatEntry } from "@earendil-works/pi-roam/v1/session
 import type { ConversationView, EntryId, EntryRecord, LiveState } from "@earendil-works/pi-roam/v1/worker";
 import { needsAttention } from "./decisions.ts";
 import type { Observe, Pulse, Reason, Snapshot } from "./events-api.ts";
-import { answerText } from "./mentions.ts";
+import { answerText, toolRound } from "./mentions.ts";
 import { diagnostic, displayName, openSession } from "./sessions.ts";
 import { type Call, checked, type Persona, sessionId, type Tool, ToolError, tool } from "./tools.ts";
 
@@ -117,14 +117,14 @@ async function atEntry(ctx: Ctx, { feed, head }: Stream, entry: EntryId): Promis
 
 type Row = { entry: string; at?: number; text: string } & (
 	| { kind: "message"; sender: InputAuthor; to: "people" | "agent" }
-	| { kind: "answer"; truncated?: true }
+	| { kind: "answer"; truncated?: true; intermediate?: true }
 	| { kind: "error"; error_message?: string }
 	| { kind: "aborted" | "compaction" | "reset" }
 	| { kind: "request" | "reply" | "request_status"; request: string }
 );
 
 /** Never serialize a native entry, a tool call, a thinking part, or a context/mention expansion. */
-function rowOf(item: EntryRecord): Row | undefined {
+function rowOf(item: EntryRecord, exact = false): Row | undefined {
 	const entry = String(item.id);
 	if (ChatEntry.is(item)) {
 		const { author, said, sentAt } = item.data;
@@ -172,7 +172,13 @@ function rowOf(item: EntryRecord): Row | undefined {
 				text: "[error]",
 				...(errorMessage && { error_message: diagnostic(errorMessage) }),
 			};
-		// Durable treats length as an answer. Don't show drafts from tool rounds or failed attempts.
+		// As on the native transcript, reveal a referenced note even when ordinary pages group it away.
+		// Do not turn it into a final answer for the session observer.
+		if (exact && toolRound(message)) {
+			const text = answerText(message);
+			if (text.trim()) return { entry, kind: "answer", intermediate: true, text, at };
+			return;
+		}
 		if (stopReason !== "stop" && stopReason !== "length") return;
 		if (message.content.some((part) => part.type === "toolCall")) return;
 		const text = answerText(message);
@@ -231,13 +237,13 @@ function positionOf(cursor: string, session: SessionId, conversation: Conversati
 }
 
 /** Limit aggregate text, allowing a single large answer rather than cutting or skipping it. */
-function visible({ items, more }: Page, direction: Position["direction"]) {
+function visible({ items, more }: Page, direction: Position["direction"], exact: boolean) {
 	const forward = direction === "after";
 	const entries: Row[] = [];
 	let size = 0;
 	let boundary = 0;
 	for (const item of forward ? items : items.toReversed()) {
-		const row = rowOf(item);
+		const row = rowOf(item, exact);
 		if (row) {
 			const bytes =
 				Buffer.byteLength(row.text) +
@@ -295,7 +301,7 @@ export const streamTools: Tool[] = [
 		destructive: false,
 		openWorld: true,
 		description:
-			"Read messages, answers and transcript markers. Can wake a worker and resume work. Default: newest on main. Keep session and conversation; follow more even on empty pages.",
+			"Read messages, answers and transcript markers. Jump by entry for intermediate agent text. Can wake a worker and resume work. Default: newest on main. Keep session and conversation; follow more even on empty pages.",
 		input: Read,
 		async run(args, { ctx }) {
 			const target = args.entry ? Number(args.entry) : undefined;
@@ -316,7 +322,7 @@ export const streamTools: Tool[] = [
 				const raw = target
 					? await atEntry(ctx, stream, target as EntryId)
 					: await page(ctx, stream, args.limit ?? 30, position);
-				const { entries, more, boundary } = visible(raw, position?.direction ?? "before");
+				const { entries, more, boundary } = visible(raw, position?.direction ?? "before", target !== undefined);
 				const mark = (direction: Position["direction"], entry: number) =>
 					encodeCursor({ session, conversation, direction, entry });
 				if (target && !entries.length) {

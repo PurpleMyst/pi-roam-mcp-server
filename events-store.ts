@@ -7,8 +7,11 @@ import type { Persona } from "./tools.ts";
 
 export const subscriptionLimit = 64;
 export const queueLimit = 64;
-// A mention watch has no transcript cursor. Each queued item identifies its own session.
-export type Subscription = ({ session: string; reasons: Reason[]; cursor: string } | { session: null }) & {
+// A mention watch has no transcript cursor. Keep only opaque IDs for recent, retired reports.
+export type Subscription = (
+	| { session: string; reasons: Reason[]; cursor: string }
+	| { session: null; recent?: string[] }
+) & {
 	id: string;
 	who: Persona;
 	url: string;

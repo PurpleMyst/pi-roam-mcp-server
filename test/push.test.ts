@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import dns from "node:dns/promises";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import https from "node:https";
 import { isIP } from "node:net";
@@ -18,7 +18,7 @@ import { BACKGROUND_CONTEXT as ctx, type PersonId, type SessionId } from "@earen
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { mentionPart, PartyMention } from "@earendil-works/pi-roam/v1/mentions";
 import { AgentConversation, type SendPart } from "@earendil-works/pi-roam/v1/sessions";
-import { testModelProvider } from "@earendil-works/pi-roam/v1/testing";
+import { callAnswer, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import { control } from "../control.ts";
 import { openEvents } from "../events.ts";
 import type { Observe, Pulse } from "../events-api.ts";
@@ -229,6 +229,121 @@ test("mentions follow native chips and final @names, not examples, echoes or pri
 	assert.equal(calls.length, expected.length + 1);
 });
 
+// The final answer cannot exist until the test releases the last tool.
+test("completed main utterances arrive once each while the tool is still outstanding", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "roam-rounds-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const gate = join(dir, "hold");
+	writeFileSync(gate, "");
+	writeFileSync(
+		join(dir, "plugin.json"),
+		JSON.stringify({
+			name: "sample.rounds",
+			version: "1",
+			title: "Rounds",
+			description: "Synthetic model rounds.",
+			default: "on",
+		}),
+	);
+	copyFileSync(join(import.meta.dirname, "rounds.ts"), join(dir, "worker.ts"));
+	const { server, owner, workspace, person, store, rpc, call } = await fixture(t, [dir]);
+	const other = await connectTo(server, "driver", "Reviewer Two");
+	const round = (prose: string[], hold = false) =>
+		callAnswer("unavailable", { prose, arg: "private @Reviewer", ...(hold && { gate }) });
+	const first = ["Progress.", "**@Reviewer**, please check. Thanks @Reviewer!"];
+	const second = ["Another question (@Reviewer)."];
+	const last = "Final for @Reviewer.";
+	const continued = "Continuing for @Reviewer.";
+	const deciding = "Deciding for @Reviewer.";
+	const script = [
+		round(["I heard @Reviewer."]),
+		"Ready.",
+		round([
+			"x@Reviewer @Reviewer2 @Reviewer_ @Reviewer Two `@Reviewer` [@Reviewer](https://example.test)\n\n> @Reviewer",
+		]),
+		round(["He said \"@Reviewer.\" Also ‘@Reviewer’ or “ask @Reviewer later.” and '@Reviewer'."]),
+		round(first),
+		...Array.from({ length: 26 }, () => round([])),
+		continued,
+		deciding,
+		round(second, true),
+		last,
+	];
+	const provider = await testModelProvider(server, { workspace, by: owner, script }, ctx);
+	const target = await other.call("roam.session.create", {
+		workspace,
+		shared: true,
+		name: "Run",
+		model: { provider, model: "faux-1", thinking: "off" },
+	});
+	const { calls, receiver } = callback(t);
+	const { result } = await rpc("events/subscribe", mentions);
+	const waitFor = async (count: number) => {
+		const signal = AbortSignal.timeout(15_000);
+		while (calls.length < count + 1) await once(receiver, "delivery", { signal });
+	};
+	const check = async (index: number, expected: string, state: string, intermediate = false) => {
+		const post = calls[index];
+		signed(post, result.id, key);
+		const { entry } = post.body.data as { entry: string };
+		assert.deepEqual(post.body, {
+			name: mentions.name,
+			eventId: post.body.eventId,
+			timestamp: post.body.timestamp,
+			cursor: null,
+			data: { ...target, entry, reason: "answer" },
+		});
+		const read = await call("roam.conversation.read", { ...target, entry });
+		assert.equal(read.state, state);
+		assert.deepEqual(read.entries, [
+			{
+				entry,
+				at: read.entries[0]?.at,
+				kind: "answer",
+				text: expected,
+				...(intermediate && { intermediate: true }),
+			},
+		]);
+		return entry;
+	};
+	let held: string;
+	try {
+		await call("roam.conversation.send", { ...target, text: "My own prompt", request_id: "echo" });
+		await other.call("roam.conversation.send", { ...target, text: "x".repeat(90000), request_id: "long" });
+		await waitFor(4);
+		const a = await check(1, first.join("\n\n"), "working", true);
+		await check(2, continued, "working");
+		await check(3, deciding, "working");
+		held = await check(4, second[0], "working", true);
+		assert.notEqual(a, held);
+		assert.equal((await rpc("events/subscribe", mentions)).result.id, result.id);
+		assert.deepEqual(
+			(await call("roam.conversation.read", target)).entries.map((e: { text: string }) => e.text),
+			[continued, deciding],
+		);
+	} finally {
+		rmSync(gate, { force: true });
+	}
+	await waitFor(5);
+	await check(5, last, "idle");
+	await other.call("roam.conversation.compact", target);
+	assert.equal((await call("roam.conversation.read", { ...target, limit: 1 })).entries[0].kind, "compaction");
+	assert.equal((await call("roam.conversation.read", { ...target, entry: held })).entries[0].text, second[0]);
+	assert.equal(calls.length, 6);
+	assert.equal(new Set(calls.slice(1).map((post) => post.body.eventId)).size, 5);
+	await store.setRole(
+		{
+			workspace: target.session,
+			party: { kind: "person", person },
+			role: "none",
+			by: { kind: "person", person: owner.person },
+			source: { kind: "manual" },
+		},
+		ctx,
+	);
+	await assert.rejects(call("roam.conversation.read", { ...target, entry: held }), /unavailable|denied/i);
+});
+
 /** Keep clock, transcript and permission under the test's control across process-like reopenings. */
 function setup(t: TestContext, observe?: Observe) {
 	t.mock.timers.enable({ apis: ["Date", "setInterval"], now: Date.now() });
@@ -301,6 +416,9 @@ test("mentions belong to the subscriber; losing Read even during TLS drops only 
 	await ping("shared");
 	reopen();
 	assert.equal((await subscribe(mentions)).id, id);
+	await tick(5000);
+	reopen();
+	await ping("shared");
 	await tick(5000);
 	assert.deepEqual(
 		calls.filter((c) => c.body.eventId).map((c) => c.body.data),

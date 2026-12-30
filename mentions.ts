@@ -21,6 +21,12 @@ export function answerText(message: AssistantMessage) {
 	return message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n");
 }
 
+// Durable starts a tool round only for toolUse with actual calls. Its committed text
+// is the transcript's note; neither the calls themselves nor their results are text.
+export function toolRound(message: AssistantMessage) {
+	return message.stopReason === "toolUse" && message.content.some((part) => part.type === "toolCall");
+}
+
 const position = { conversation: ConversationKey, entry: str({ pattern: "^[1-9][0-9]{0,15}$" }) };
 export const mentionFields = {
 	...position,

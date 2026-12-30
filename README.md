@@ -210,7 +210,7 @@ Follow your mentions on Pi Roam. When someone mentions you,
 read that message and reply in chat if useful.
 ```
 
-Once Dot [subscribes to mentions](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/events.md#follow-my-mentions), pick its `@` chip in chat or a prompt. The main agent can also mention Dot by name in a final answer. Dot receives a reference to the entry, not its text, and only in sessions it can read.
+Once Dot [subscribes to mentions](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/events.md#follow-my-mentions), pick its `@` chip in chat or a prompt. The main agent can also mention Dot by name in a progress update or final answer. Dot needn’t wait for a long run to finish. Dot receives a reference to the entry, not its text, and only in sessions it can read.
 
 ## <img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/icon-workflow.svg" width="24" align="absmiddle" alt="" id="-how-it-works"> How it works
 

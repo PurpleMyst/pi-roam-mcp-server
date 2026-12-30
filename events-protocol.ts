@@ -52,7 +52,7 @@ export const definition = {
 export const mentioned = {
 	name: "roam.mentioned",
 	description:
-		"Notify me when someone mentions my connected person in a chat or prompt, or the main agent uses my @name in a final answer. Read the indicated entry with roam.conversation.read. No message content, self-mentions or ordinary replies.",
+		"Notify me about chat or prompt mentions and completed main-agent @name mentions, including progress before tools finish. Read the indicated entry with roam.conversation.read. No message content, self-mentions or ordinary replies.",
 	delivery: ["webhook"],
 	inputSchema: { type: "object", properties: {}, additionalProperties: false },
 	payloadSchema: {
@@ -166,12 +166,16 @@ export function validSubscription(s: Subscription) {
 		typeof s.who.person === "string" &&
 		!!s.who.person &&
 		typeof s.who.name === "string" &&
-		(s.session === null ||
-			(validSession(s.session) &&
+		(s.session === null
+			? s.recent === undefined ||
+				(Array.isArray(s.recent) &&
+					s.recent.length <= queueLimit &&
+					s.recent.every((id) => typeof id === "string" && /^evt_[\w-]{43}$/.test(id)))
+			: validSession(s.session) &&
 				validReasons(s.reasons) &&
 				typeof s.cursor === "string" &&
 				s.cursor.length > 0 &&
-				s.cursor.length <= 65_536)) &&
+				s.cursor.length <= 65_536) &&
 		s.url === callbackURL(s.url).href &&
 		s.id === identity(s.who, s.url, s) &&
 		validSecret(s.secret) &&

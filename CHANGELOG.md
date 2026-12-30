@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `roam.mentioned` now includes completed main-agent progress updates. Read their exact entry before the run finishes. No subscription changes are needed.
+
 ## [0.5.0]
 
 Requires Pi Roam 1.12. Keep existing identities, credentials, roles and event subscriptions. Refresh `tools/list` and review client approvals after upgrading.
