@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## [0.5.1]
+
+- Explicit agent mentions now reach people who prompted or steered the same run. Your own chat and prompt mentions still stay silent.
 
 - `roam.mentioned` now includes completed main-agent progress updates. Read their exact entry before the run finishes. No subscription changes are needed.
 
