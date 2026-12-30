@@ -7,12 +7,12 @@ import {
 } from "@earendil-works/pi-roam/v1/server";
 import type { Activity } from "./activity.ts";
 import { EventError, type Events } from "./events-api.ts";
-import { type Call, type Tool, ToolError } from "./tools.ts";
+import { type Call, Picture, type Tool, ToolError, validate } from "./tools.ts";
 
 const classic = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const modern = STATELESS_PROTOCOL_VERSION;
 const supportedVersions = [modern, ...classic];
-const serverInfo = { name: "pi-roam-mcp-server", title: "Pi Roam MCP Server", version: "0.4.0" };
+const serverInfo = { name: "pi-roam-mcp-server", title: "Pi Roam MCP Server", version: "0.5.0" };
 const instructions =
 	"Act as the connected person (roam.person.self). Find workspaces and sessions before creating. Use the current main key from create or inspect. A receipt is not a completed run. " +
 	"With MCP Events, subscribe to roam.session.updated before sending. Read after subscribing and on notifications. Ignore your echoes. Check roam.request.list for decisions. " +
@@ -60,22 +60,21 @@ function rateLimit() {
 	};
 }
 
-export function protocol(tools: Tool[]) {
+export function protocol(catalog: () => readonly Tool[]) {
 	const admit = rateLimit();
-	const byName = new Map(tools.map((t) => [t.name, t]));
-	if (byName.size !== tools.length) throw new Error("Duplicate tool name");
-	const list = tools.map(({ name, description, input, readOnly, destructive, openWorld }) => ({
-		name,
-		description,
-		inputSchema: input,
-		annotations: {
-			readOnlyHint: readOnly ?? false,
-			destructiveHint: readOnly ? false : (destructive ?? true),
-			// Even a keyed send may target a different main if retried without a conversation.
-			idempotentHint: readOnly ?? false,
-			openWorldHint: openWorld ?? false,
-		},
-	}));
+	const list = () =>
+		catalog().map(({ name, description, input, readOnly, destructive, openWorld }) => ({
+			name,
+			description,
+			inputSchema: input,
+			annotations: {
+				readOnlyHint: readOnly ?? false,
+				destructiveHint: readOnly ? false : (destructive ?? true),
+				// Even a keyed send may target a different main if retried without a conversation.
+				idempotentHint: readOnly ?? false,
+				openWorldHint: openWorld ?? false,
+			},
+		}));
 	return async function post(
 		request: HttpRequest,
 		call: Call,
@@ -176,18 +175,25 @@ export function protocol(tools: Tool[]) {
 			case "ping":
 				return success({});
 			case "tools/list":
-				return success({ tools: list });
+				return success({ tools: list() });
 			case "tools/call": {
 				const { name, arguments: args = {} } = params;
 				if (typeof name !== "string" || !record(args)) return invalid();
-				const t = byName.get(name);
+				const t = catalog().find((t) => t.name === name);
 				if (!t) return fail(id, -32602, "Unknown tool. Check tools/list.", stateless ? 400 : 200);
 				try {
 					if (!admit(call.who.person)) throw new ToolError(limited);
-					const result = await activity.track(call.who, t.name, () => t.run(args, call));
+					const output = await activity.track(call.who, t.name, async () => {
+						validate(t, args);
+						return t.run(args, call);
+					});
+					const result = output instanceof Picture ? output.metadata : output;
 					const text = JSON.stringify(result);
 					return success({
-						content: [{ type: "text", text }],
+						content: [
+							{ type: "text", text },
+							...(output instanceof Picture ? [{ type: "image", mimeType: "image/png", data: output.png }] : []),
+						],
 						structuredContent: record(result) ? result : undefined,
 					});
 				} catch (err) {

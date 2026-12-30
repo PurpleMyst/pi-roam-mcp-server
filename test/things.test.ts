@@ -89,8 +89,8 @@ test("native version updates and plugin switches keep the same widget and invali
 	await toggle(false);
 	await assert.rejects(call(describe, query), /unavailable/i);
 	await assert.rejects(call(describe, { workspace, kind: WidgetKind.name }), /unavailable/i);
-	await assert.rejects(call("roam.widget.change_state", { ...made, changes }), /unavailable/i);
-	await assert.rejects(call("roam.widget.create", { workspace, name: "No", html }), /create/i);
+	await assert.rejects(call("roam.widget.change_state", { ...made, changes }), /Unknown tool/);
+	await assert.rejects(call("roam.widget.create", { workspace, name: "No", html }), /Unknown tool/);
 	assert.ok((await call("roam.board.create", { workspace, name: "Still enabled" })).board);
 	await toggle(true);
 	assert.deepEqual(await call("roam.widget.state", made), {

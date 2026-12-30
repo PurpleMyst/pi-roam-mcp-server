@@ -6,7 +6,9 @@ Each person can start 20 calls per second, burst 120, shared across `tools/call`
 
 Invalid arguments point to the schema field (for example `/location/kind`), or its parent for an unknown field. No caller-supplied key or value is quoted. Follow the exact schema in `tools/list`.
 
-**Upgrading from 0.3 or 0.2 source?** Refresh discovery. All dotted names remain. Review [Native Things](#native-things), [Persistent mode](#persistent-mode) and client approvals. Select the input fields shown below rather than passing entire result objects. For the original underscore names, [migrate from 0.1](#migrate-from-01). No old name is an alias. [MCP Events](events.md) keeps `roam.session.updated` and adds `roam.mentioned` for your own mentions.
+**Upgrading from 0.4?** See [Persistent mode](#persistent-mode). Enabled server plugins can add tools. Refresh `tools/list` and review approvals after applying plugin changes. The server does not send list-change notifications. A removed tool returns `Unknown tool`, even on an existing connection.
+
+**Upgrading from 0.3 or 0.2 source?** Review [Native Things](#native-things) and client approvals. Select the input fields shown below rather than passing entire result objects. For the original underscore names, [migrate from 0.1](#migrate-from-01). No old name is an alias. [MCP Events](events.md) keeps `roam.session.updated` and adds `roam.mentioned` for your own mentions.
 
 ## Read Pi Roam’s own docs
 
@@ -127,8 +129,6 @@ Requires Move at both parents and Share on the moved place. Roam decides at comm
 | `roam.conversation.read` | Page through committed messages and final answers with native senders. Defaults to the newest page on main. |
 | `roam.conversation.send` | Post as yourself. Queue a prompt (default), steer the next step or post to people. |
 | `roam.conversation.stop` | Stop the main run current on arrival. Returns queued drafts to their senders. Never replay. |
-| `roam.conversation.persistent_get` | Read the main conversation’s [Persistent mode](#persistent-mode). Requires Read. |
-| `roam.conversation.persistent_set` | Turn Persistent mode on or off. Requires Send and an idle main conversation. |
 | `roam.conversation.compact` | Ask Roam to summarize earlier context. Requires Configure, `session` and inspected `conversation`. Optional `instructions`. Not a reset. |
 
 Choose a search hit by `session_name`, ancestor `path`, message `role` and `message_at`. Pass **only these three fields** to `roam.conversation.read`:
@@ -163,15 +163,9 @@ Compaction can spend tokens. It waits for the task; a busy run can apply the sum
 
 ### Persistent mode
 
-Persistent mode lets an agent keep working on a goal over a longer period. It’s optional: the session’s model must offer it through PCC (`howaboua.pcc`) or Howaboua Codex (`howaboua.openai-responses`). This server installs neither plugin. An unavailable mode is not the same as `enabled: false`.
+Starting in 0.5, the server no longer includes `roam.conversation.persistent_get` or `roam.conversation.persistent_set`. A model offering Persistent mode does not add MCP tools by itself. Their absence says nothing about the current setting.
 
-Pass `session` and the current main `conversation` from `roam.session.inspect` to `roam.conversation.persistent_get`. To change it, pass the same pair and a boolean to `roam.conversation.persistent_set`:
-
-```json
-{ "session": "SESSION_ID", "conversation": "1", "enabled": true }
-```
-
-Both return `session`, `conversation` and `enabled`. Neither sends a prompt. Either can wake the worker and resume existing work. If the main changed or the outcome is uncertain, inspect and read the mode again before acting.
+Remove those calls from automations and allowlists, or install a trusted adapter that contributes them. Apply the plugin change, refresh `tools/list` and check its schemas and permissions before restoring approvals. You can still use the native control where available. No change to your MCP identity or subscriptions is required.
 
 ## Handle Questions
 
@@ -261,7 +255,7 @@ All nine calls below require a concrete `workspace` ID. For a durable shared obj
 { "workspace": "PROJECT_ID", "kind": "pi.html-widgets.widget" }
 ```
 
-`native_make` answers the Roam question. `tools` answers the MCP question; `[]` is possible even with Make. A kind must be offered or have a visible example here. See `tools/list` for exact schemas and effects. The tools are stable even if an optional plugin is off.
+`native_make` answers the Roam question. `tools` answers the MCP question; `[]` is possible even with Make. A kind must be offered or have a visible example here. See `tools/list` for exact schemas and effects. Tools targeting a kind disappear when its provider is off or incompatible.
 
 For existing objects, start with `roam.thing.list` (`inherited: true` includes ancestors). Filter by `pi.html-widgets.widget`, `pi.canvas.board` or `pi.prompt.instructions`. Use the row’s `thing` ID as `widget`, `board` or `instructions`. For machine IDs use the workspace picker, not an instance method. To check a known ID, including an individually shared Thing, call `roam.thing.describe`:
 

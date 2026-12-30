@@ -5,7 +5,7 @@
 <div align="center">
   <img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/logo.svg" width="96" alt="Pi Roam MCP Server logo: a terminal prompt inside a speech bubble">
   <br>
-  <img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/badges.svg" width="400" alt="Pi Roam 1.11 · Node.js 26.15.1+ · MCP over HTTP · Signed events">
+  <img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/badges.svg" width="400" alt="Pi Roam 1.12 · Node.js 26.15.1+ · MCP over HTTP · Signed events">
 
 [**Install**](#-install) · [Start](#-quick-start) · [Try](#-examples) · [Roles](#-how-it-works) · [Help](#-troubleshooting)
 
@@ -24,7 +24,9 @@ pi-roam plugin install \
 
 This installs the **published npm version**, which may lag this checkout. For unreleased tools, use the checkout instructions below and its matching CLI.
 
-Run this on the machine hosting your **default Pi** while [Pi Roam](https://www.npmjs.com/package/@earendil-works/pi-roam) is running. Confirm the [npm package](https://www.npmjs.com/package/pi-roam-mcp-server) and keep the terminal open. No clone or global install needed.
+Run this on the machine hosting your **default Pi** while [Pi Roam 1.12](https://www.npmjs.com/package/@earendil-works/pi-roam) is running. Confirm the [npm package](https://www.npmjs.com/package/pi-roam-mcp-server) and keep the terminal open. No clone or global install needed.
+
+**Upgrading from 0.4?** Keep your existing people, credentials and subscriptions. Refresh tool discovery and review approvals. [Persistent mode](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/tools.md#persistent-mode) now needs a separate tool plugin.
 
 <details>
 <summary><b>Using a named Pi or a custom data directory?</b></summary>
@@ -171,8 +173,6 @@ review session with it. Verify the settings without starting a turn.
 
 Dot can also change an existing session’s model or working folder without asking the agent to change itself. It needs **Configure** on that session.
 
-If the model offers [Persistent mode](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/docs/tools.md#persistent-mode), you can ask Dot to check it or turn it on for the next task. Changing the setting requires **Send** and an idle session. It doesn’t send a prompt.
-
 ### Review changes without starting the agent
 
 ```text
@@ -317,7 +317,7 @@ pnpm run check
 pnpm test
 ```
 
-[Development and tests](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/CONTRIBUTING.md) · [Changelog](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/CHANGELOG.md)
+[Add a tool from another plugin](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/CONTRIBUTING.md#contribute-a-tool) · [Development and tests](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/CONTRIBUTING.md) · [Changelog](https://github.com/PurpleMyst/pi-roam-mcp-server/blob/main/CHANGELOG.md)
 
 ## <img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/icon-scale.svg" width="24" align="absmiddle" alt="" id="-license"> License
 

@@ -312,40 +312,6 @@ test("compact uses the inspected main, not a slash-command message, and never re
 	assert.doesNotMatch(JSON.stringify(entries), /Summary only|Remember the greeting/);
 });
 
-const getMode = "roam.conversation.persistent_get";
-const setMode = "roam.conversation.persistent_set";
-
-test("Persistent fails promptly without either optional plugin", async (t) => {
-	const { call, workspace } = await fixture(t);
-	const { session, conversation } = await call("roam.session.create", { workspace, name: "Stock Pi" });
-	await assert.rejects(call(getMode, { session, conversation }), /Persistent unavailable/);
-});
-
-// Exercise installed Persistent providers only in the disposable Pi with a fake model.
-test(
-	"Persistent follows the native worker and rejects unavailable models",
-	{ skip: !process.env.PRMS_PCC || !process.env.PRMS_PCP },
-	async (t) => {
-		const { server, call, workspace, owner } = await fixture(t, [process.env.PRMS_PCC!, process.env.PRMS_PCP!]);
-		const provider = await testModelProvider(server, { workspace, by: owner }, ctx);
-		const { session, conversation } = await call("roam.session.create", {
-			workspace,
-			name: "Persistent",
-			model: { provider, model: "faux-1", thinking: "off" },
-		});
-		const at = { session, conversation };
-		await assert.rejects(call(setMode, { ...at, conversation: "999", enabled: true }), /main conversation/);
-		await assert.rejects(call(setMode, { ...at, enabled: "false" }));
-		assert.equal((await call(getMode, at)).enabled, false);
-		for (const enabled of [true, false]) {
-			await call(setMode, { ...at, enabled });
-			assert.equal((await call(getMode, at)).enabled, enabled);
-		}
-		await call("roam.session.configure", { ...at, model: null });
-		await assert.rejects(call(setMode, { ...at, enabled: true }), /unavailable|refused/);
-	},
-);
-
 test("roles restrict session discovery and actions even when the caller knows the IDs", async (t) => {
 	const { call, workspace, store, person, owner } = await fixture(t);
 	const by = { kind: "person", person: owner.person } as const;
@@ -362,14 +328,12 @@ test("roles restrict session discovery and actions even when the caller knows th
 	assert.equal((await call("roam.session.list", { workspace })).sessions[0].session, session);
 	const { conversation, can } = await call("roam.session.inspect", { session });
 	assert.deepEqual(can, { send: false, stop: false, rename: false, configure: false });
-	await assert.rejects(call(setMode, { session, conversation, enabled: true }), /Send required/);
 	await assert.rejects(call("roam.session.configure", { session, conversation, model: null }), /Configure/);
 	await assert.rejects(call("roam.conversation.compact", { session, conversation }), /configure/);
 	await assert.rejects(call("roam.conversation.send", { session, text: "Change it", mode: "steer", request_id: "x" }));
 	await assert.rejects(call("roam.conversation.stop", { session }));
 	await assert.rejects(call("roam.workspace.rename", { workspace: session, name: "Mine" }), /rename/i);
 	await role("none");
-	await assert.rejects(call(getMode, { session, conversation }), /unavailable/);
 	assert.equal((await call("roam.session.list")).total, 0);
 	await assert.rejects(call("roam.session.inspect", { session }), /unavailable/);
 });

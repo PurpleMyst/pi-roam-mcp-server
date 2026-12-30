@@ -1,4 +1,15 @@
-import { allow, constant, defineFacet, deny, method, obj, type PersonId, SessionId } from "@earendil-works/pi-roam/v1";
+import {
+	allow,
+	checkValue,
+	collectedByKey,
+	constant,
+	defineFacet,
+	deny,
+	method,
+	obj,
+	type PersonId,
+	SessionId,
+} from "@earendil-works/pi-roam/v1";
 import { MENTIONS_MAX } from "@earendil-works/pi-roam/v1/mentions";
 import {
 	Authenticators,
@@ -12,6 +23,7 @@ import {
 	ServerRuntime,
 } from "@earendil-works/pi-roam/v1/server";
 import { collabTools } from "./collab.ts";
+import { McpTools } from "./contributions.ts";
 import { decisionTools } from "./decisions.ts";
 import { docsTools } from "./docs.ts";
 import { openEvents } from "./events.ts";
@@ -24,7 +36,7 @@ import { protocol } from "./protocol.ts";
 import { sessionTools } from "./sessions.ts";
 import { canRead, observer, streamTools } from "./stream.ts";
 import { thingTools } from "./things.ts";
-import { type Call, type Persona, tool } from "./tools.ts";
+import { type Call, type Persona, Picture, type Tool, ToolError, tool } from "./tools.ts";
 import { vcsTools } from "./vcs.ts";
 import { workshopTools } from "./workshop.ts";
 
@@ -59,7 +71,43 @@ function addressed({ answer, labels }: Extract<Report, { answer: string }>) {
 	return [...people].slice(0, MENTIONS_MAX);
 }
 
+// A malformed optional declaration must not break discovery or dispatch for other plugins.
+function validTool(t: Tool) {
+	try {
+		if (typeof t.name !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(t.name)) return false;
+		if (typeof t.description !== "string" || typeof t.run !== "function" || t.input.type !== "object") return false;
+		const { target } = t;
+		if (target !== undefined) {
+			if (target.kind.kind !== "thing" || !target.kind.contract || !target.kind.info) return false;
+			if (target.tick !== undefined && (typeof target.tick !== "string" || !target.tick)) return false;
+		}
+		for (const hint of [t.readOnly, t.destructive, t.openWorld, target?.home])
+			if (hint !== undefined && typeof hint !== "boolean") return false;
+		checkValue(t.input, {}); // Compile now; required fields may be absent.
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export default defineFacet((host) => {
+	host.serve(McpTools, {
+		compose(table, { report }) {
+			// Chord identifies plugins by installation path. Only our Bridge object supplies core tools.
+			const core = (row: (typeof table)[number]) => Number(row.type === Bridge.name);
+			const valid = table
+				.map((row) => {
+					const value: Tool[] = Array.isArray(row.value) ? row.value.filter(validTool) : [];
+					if (!Array.isArray(row.value) || value.length !== row.value.length)
+						report({ message: "Invalid MCP tool declaration", plugins: [row.plugin] });
+					return { ...row, value };
+				})
+				.sort((a, b) => core(b) - core(a));
+			return Array.from(collectedByKey(valid, (t) => t.name, report).values(), (row) => row.value).sort(
+				(a, b) => Number(!!b.readOnly) - Number(!!a.readOnly),
+			);
+		},
+	});
 	host.serve(
 		MentionFeed,
 		(_params, _principal, { session }, self) => {
@@ -81,7 +129,9 @@ export default defineFacet((host) => {
 		},
 	);
 	host.serve(Bridge, (_params, self) => {
-		const catalog = [
+		const tools = self.registry(McpTools);
+		const { operations, available } = thingTools(self, () => tools.value);
+		self.contribute(McpTools, [
 			tool({
 				name: "roam.person.self",
 				description: "Get my person ID and current display name.",
@@ -92,16 +142,15 @@ export default defineFacet((host) => {
 			...docsTools,
 			...sessionTools,
 			...collabTools,
-			...thingTools(self),
+			...operations,
 			...modelTools(self),
 			...decisionTools,
 			...streamTools,
 			...lifecycleTools,
 			...vcsTools,
 			...workshopTools,
-		];
-		// Stable discovery order within each group. Transcript reads can resume work.
-		const respond = protocol(catalog.sort((a, b) => Number(!!b.readOnly) - Number(!!a.readOnly)));
+		]);
+		const respond = protocol(() => tools.value.filter(available));
 		const runtime = self.registry(ServerRuntime);
 		const people = self.get(People, {});
 		const bridge = self.open(
@@ -156,7 +205,15 @@ export default defineFacet((host) => {
 			const { peers, events } = bridge.value;
 			return respond(
 				request,
-				{ ctx: ctx as Call["ctx"], who: grant.who, runtime: runtime.value },
+				{
+					ctx: ctx as Call["ctx"],
+					who: grant.who,
+					runtime: runtime.value,
+					refuse(message) {
+						throw new ToolError(message);
+					},
+					picture: (metadata, png) => new Picture(metadata, png),
+				},
 				events,
 				peers.activity,
 				() => peers.lookup(grant.token) === grant.who.person,

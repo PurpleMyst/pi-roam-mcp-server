@@ -10,9 +10,44 @@ pnpm test
 
 The checks cover TypeScript, Biome and `pi-roam plugin check`. Tests use real temporary Pi servers with isolated homes and a faux model. They exercise authorization, sender identity, transcript catch-up, request eligibility and webhook signatures. They do not talk to a live ChatGPT account.
 
-## Optional Persistent mode checks
+## Contribute a tool
 
-To exercise the native switch, point `PRMS_PCC` and `PRMS_PCP` at the plugin directories for PCC (`@howaboua/pi-roam-codex-conversion`) and Howaboua Codex (`@howaboua/pi-roam-codex-provider`) when running `pnpm test`. Use trusted, unpacked plugins with their dependencies installed, not Pi data directories. Without them the suite still tests a stock Pi and permission refusals.
+In a Pi Roam 1.12 plugin, pin `pi-roam-mcp-server` in `dependencies` for the v1 TypeScript contract. Install and enable the bridge on the Pi separately: importing the package doesn’t run it.
+
+```sh
+pnpm add --save-exact pi-roam-mcp-server@0.5.0
+```
+
+For example, put this in the `server.ts` of a plugin named `example.labels`:
+
+```ts
+import { defineFacet, obj, str, Workspace, type WorkspaceId }
+  from "@earendil-works/pi-roam/v1";
+import { McpTools, tool } from "pi-roam-mcp-server/contributions";
+
+const label = tool({
+  name: "example.workspace.label",
+  description: "Read a visible workspace label.",
+  input: obj({ workspace: str<WorkspaceId>({ min: 1, max: 200 }) }),
+  readOnly: true,
+  async run({ workspace }, { ctx, who, refuse }) {
+    const place = await ctx.get(Workspace, { workspace });
+    if (!place.info.value.present) refuse("Workspace unavailable.");
+    return { label: place.info.value.name, reader: who.name };
+  },
+});
+
+export default defineFacet((_host, self) => {
+  self.contribute(McpTools, [label]);
+});
+```
+
+Apply the plugin and refresh `tools/list`. Call `example.workspace.label` with a `workspace` ID from `roam.workspace.list`. Disable the plugin and list again: the tool disappears. The bridge does not push list-change notifications.
+
+- Contribute an array once per facet. Use a unique prefix and 1–128 ASCII letters, digits, dots, underscores or hyphens. Built-ins win conflicts, then the first declaration in Chord’s registry order. Conflicts are reported.
+- `tool` infers the arguments from a Roam object schema. The bridge authenticates the person, rate-limits calls, records activity and validates the input before `run`. Acquire native references with `ctx`, not a server hold. Check the required grants before acting; `who` is for attribution.
+- Return JSON data, or `call.picture(metadata, base64Png)` for JSON metadata plus an MCP image block. Only pass client-safe messages to `call.refuse(message)`. Other exceptions are redacted.
+- `readOnly`, `destructive` and `openWorld` describe effects. Optional `target: { kind, tick?, home? }` adds scoped discovery via `roam.thing.describe`: omit `tick` for a Make offer, or specify the required tick and `home: true` for home-only operations. This is not a permission check.
 
 ## Optional Linux tunnel checks
 

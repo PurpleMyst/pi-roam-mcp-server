@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0]
+
+Requires Pi Roam 1.12. Keep existing identities, credentials, roles and event subscriptions. Refresh `tools/list` and review client approvals after upgrading.
+
+- **Breaking:** `roam.conversation.persistent_get` and `roam.conversation.persistent_set` are no longer built in. [Migrate Persistent mode](docs/tools.md#persistent-mode) before relying on those names.
+- Trusted server plugins can [contribute typed tools](CONTRIBUTING.md#contribute-a-tool) via the v1 registry. The bridge validates inputs, supplies the connected person’s context and handles JSON or PNG results.
+- Discovery and calls follow plugin changes. Tools targeting an unavailable native kind disappear until a compatible provider returns. Built-in names take precedence.
+
 ## [0.4.0]
 
 Refresh discovery and review client approvals. All 0.3 tools, identities, credentials and session subscriptions remain.

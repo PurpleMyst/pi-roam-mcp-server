@@ -363,7 +363,9 @@ function replay() {
 		link,
 		principal,
 		read: () =>
-			read.run({ session }, { ctx: context, runtime, who }) as Promise<{ entries: Record<string, unknown>[] }>,
+			read.run({ session }, { ctx: context, runtime, who } as Call) as Promise<{
+				entries: Record<string, unknown>[];
+			}>,
 		observe: async (cursor?: string) => {
 			const page = await observer(runtime)(who, session, cursor);
 			assert.ok(page);

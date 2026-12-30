@@ -1,23 +1,25 @@
 import {
-	type AnyKind,
-	type Ctx,
 	checkValue,
 	described,
 	isChordError,
 	NAME_MAX,
-	type PersonId,
-	type PiRoamPrincipal,
 	type Schema,
 	type SessionId,
-	type Static,
 	str,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import type { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import type { Tool } from "./contributions.ts";
 
-export type Persona = { person: PersonId; name: string };
-// ctx holds Roam objects AS the authenticated client, never the owner's agent.
-export type Call = { ctx: Ctx<PiRoamPrincipal>; who: Persona; runtime: ServerRuntime };
+export { type Call, type Persona, type Tool, tool } from "./contributions.ts";
+
+export class Picture {
+	readonly metadata: object;
+	readonly png: string;
+	constructor(metadata: object, png: string) {
+		this.metadata = metadata;
+		this.png = png;
+	}
+}
 export class ToolError extends Error {}
 
 // Public IDs are concrete. In particular, never accept the empty native alias for Global.
@@ -85,27 +87,8 @@ function invalidAt(schema: Schema, error: string) {
 	return `${pointer ? ` at ${pointer}` : ""}${unknown ? " (unknown field)" : ""}`;
 }
 
-export type Tool = {
-	name: string;
-	// Discovery metadata, never a dispatch table. No tick means the workspace Make offer.
-	target?: { kind: AnyKind; tick?: string; home?: boolean };
-	description: string;
-	input: Schema;
-	readOnly?: boolean;
-	destructive?: boolean;
-	openWorld?: boolean;
-	run: (args: unknown, call: Call) => Promise<unknown>;
-};
-export function tool<S extends Schema>(
-	spec: Omit<Tool, "input" | "run"> & { input: S; run: (args: Static<S>, call: Call) => Promise<unknown> },
-): Tool {
-	return {
-		...spec,
-		run: async (args, call) => {
-			const error = checkValue(spec.input, args);
-			if (error !== undefined)
-				throw new ToolError(`Invalid arguments for ${spec.name}${invalidAt(spec.input, error)}. Check tools/list.`);
-			return spec.run(args as Static<S>, call);
-		},
-	};
+export function validate(spec: Tool, args: unknown) {
+	const error = checkValue(spec.input, args);
+	if (error !== undefined)
+		throw new ToolError(`Invalid arguments for ${spec.name}${invalidAt(spec.input, error)}. Check tools/list.`);
 }

@@ -1,30 +1,24 @@
 // Roam places and sessions as the caller.
 import {
-	bool,
 	compareNames,
 	described,
 	int,
 	isChordError,
 	matches,
-	method,
 	obj,
 	oneOf,
 	opt,
 	PI_WORKSPACE,
 	Pi,
 	PluginError,
-	plugin,
 	type Reference,
 	type RolePlaceRow,
 	RolePlaces,
-	Session,
-	SessionId,
+	type SessionId,
 	str,
 	until,
 	Workspace,
 	type WorkspaceId,
-	whileFollowed,
-	withAbortSignal,
 	wordsOf,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
@@ -224,64 +218,6 @@ function runFields(run?: RunState) {
 
 function subagent({ conversation, name, forked, model, location, run, lastActivityAt }: SubagentRow) {
 	return { conversation, name, forked, model, location, ...runFields(run), last_activity_at: lastActivityAt || null };
-}
-
-// Optional plugins: match their PersistentMode v1 without installing either provider on a stock Pi.
-function persistentMode(owner: "howaboua.pcc" | "howaboua.openai-responses") {
-	const provider = plugin(owner);
-	return {
-		name: provider.name,
-		contract: provider.remote("persistent", {
-			version: 1,
-			params: { session: SessionId, conversation: ConversationKey },
-			hostAddress: ({ session }) => Session({ session }),
-			admission: obj({}),
-			state: { status: whileFollowed(oneOf("hidden", "off", "on", "paused")) },
-			methods: { select: method(obj({ enabled: bool() }), bool()) },
-			ticks: { read: { gives: ["status"] }, send: { gives: ["read", "select"] } },
-		}),
-	};
-}
-const modes = [persistentMode("howaboua.pcc"), persistentMode("howaboua.openai-responses")];
-
-async function persistent(
-	{ ctx, runtime }: Call,
-	session: SessionId,
-	conversation: ConversationKey,
-	enabled?: boolean,
-) {
-	const { agent, main } = await requiredSession(ctx, session);
-	checkMain(main, conversation);
-	if (enabled !== undefined && !agent.granted.has("send")) throw new ToolError("Send required.");
-	for (const { name, contract } of modes) {
-		if (!runtime.plugins.rows().byName(name) || runtime.excluded().includes(name)) continue;
-		const ref = await checked(
-			ctx.get(contract, { session, conversation }, { readyTimeout: 8000 }),
-			"Persistent unavailable.",
-		).catch((error) => {
-			if (isChordError(error, "unavailable")) return null;
-			throw error;
-		});
-		if (!ref) continue;
-		if (!ref.status) throw new ToolError(NO_SESSION);
-		// On cold worker start the native offer begins hidden until model scope resolves.
-		const deadline = AbortSignal.timeout(1500);
-		const status = await checked(
-			until(ref.status, (s) => s === "on" || s === "off", withAbortSignal(deadline, ctx)),
-			"Persistent unavailable.",
-		).catch((error) => {
-			if (deadline.aborted) return null;
-			throw error;
-		});
-		if (agent.main.value !== main || !agent.granted.has("read")) throw new ToolError(NO_SESSION);
-		if (status !== "on" && status !== "off") continue;
-		if (enabled === undefined) return { session, conversation, enabled: status === "on" };
-		if (!ref.select) throw new ToolError("Send required.");
-		const refusal = "Persistent refused. Check Send access, main and model; wait for idle.";
-		if (!(await checked(ref.select({ enabled }, ctx), refusal))) throw new ToolError(refusal);
-		return { session, conversation, enabled };
-	}
-	throw new ToolError("Persistent unavailable for this main and model.");
 }
 
 export const sessionTools: Tool[] = [
@@ -491,23 +427,6 @@ export const sessionTools: Tool[] = [
 			await checked(ref.abort(ctx), "Stop refused. Check the main conversation and Stop permission.");
 			return { session, conversation, stop_requested: true };
 		},
-	}),
-	tool({
-		name: "roam.conversation.persistent_get",
-		destructive: false,
-		openWorld: true,
-		description:
-			"Read optional Persistent mode on the inspected main. Requires Read. Can wake a worker and resume existing work.",
-		input: obj(guarded),
-		run: ({ session, conversation }, call) => persistent(call, session, conversation),
-	}),
-	tool({
-		name: "roam.conversation.persistent_set",
-		openWorld: true,
-		description:
-			"Set optional Persistent mode on the inspected idle main. Requires Send and a supported model. No new turn.",
-		input: obj({ ...guarded, enabled: bool() }),
-		run: ({ session, conversation, enabled }, call) => persistent(call, session, conversation, enabled),
 	}),
 	tool({
 		name: "roam.conversation.compact",

@@ -23,12 +23,7 @@ test("Roam MCP client discovers tools and events on classic and stateless protoc
 			assert.ok(tools.slice(change).every((t) => !t.annotations?.readOnlyHint));
 			assert.equal(hints("roam.docs.list")?.openWorldHint, false);
 			assert.equal(hints("roam.session.inspect")?.readOnlyHint, true);
-			// Reading Persistent mode can resume a worker, just like opening a transcript.
-			const mode = hints("roam.conversation.persistent_get");
-			assert.equal(mode?.readOnlyHint, false);
-			assert.equal(mode?.destructiveHint, false);
-			assert.equal(mode?.openWorldHint, true);
-			assert.equal(hints("roam.conversation.persistent_set")?.readOnlyHint, false);
+			assert.ok(!tools.some((t) => t.name.startsWith("roam.conversation.persistent_")));
 			assert.equal(hints("roam.workspace.rename")?.destructiveHint, false);
 			for (const name of ["thing.describe", "widget.state", "instructions.read", "board.read", "machine.list"])
 				assert.equal(hints(`roam.${name}`)?.readOnlyHint, true, name);

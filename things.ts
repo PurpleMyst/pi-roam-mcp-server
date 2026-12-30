@@ -33,7 +33,7 @@ import { Machines } from "@earendil-works/pi-roam/v1/environments";
 import { WIDGET_BYTES_MAX, WidgetHtml, type WidgetId, WidgetKind } from "@earendil-works/pi-roam/v1/html-widgets";
 import { type InstructionsId, InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
 import { assertDeltaOp, ThingKinds } from "@earendil-works/pi-roam/v1/server";
-import { collabTools, maker } from "./collab.ts";
+import { maker } from "./collab.ts";
 import { type Call, checked, nameField, type Tool, ToolError, textPage, tool, workspaceId } from "./tools.ts";
 
 const unavailable = "Thing unavailable or not permitted here. Check the workspace, ID and current access.";
@@ -129,7 +129,7 @@ const boardRead = { kind: BoardKind, tick: "read" } as const;
 const draw = { kind: BoardKind, tick: "draw", home: true } as const;
 const instructionsRead = { kind: InstructionsKind, tick: "read" } as const;
 
-export function thingTools(self: Self<PiRoamPrincipal>): Tool[] {
+export function thingTools(self: Self<PiRoamPrincipal>, catalog: () => readonly Tool[]) {
 	// Registration data only. Never hold a Thing as the server, or dispatch by a caller-supplied member.
 	const kinds = self.registry(ThingKinds);
 	function compatible(kind: AnyKind, make: boolean) {
@@ -342,7 +342,6 @@ export function thingTools(self: Self<PiRoamPrincipal>): Tool[] {
 		}),
 	];
 
-	const candidates = [...collabTools, ...operations];
 	const describe = tool({
 		name: "roam.thing.describe",
 		description:
@@ -361,7 +360,7 @@ export function thingTools(self: Self<PiRoamPrincipal>): Tool[] {
 			const native_make = at ? undefined : await makeOffer(ctx, via, name);
 			const info = kinds.value.get(name)?.value;
 			if (!info) throw new ToolError(unavailable);
-			const tools = candidates
+			const tools = catalog()
 				.filter(({ target }) => {
 					if (!target || target.kind.name !== name || !compatible(target.kind, !at)) return false;
 					if (!at) return native_make && !target.tick;
@@ -386,5 +385,8 @@ export function thingTools(self: Self<PiRoamPrincipal>): Tool[] {
 			};
 		},
 	});
-	return [describe, ...operations];
+	return {
+		operations: [describe, ...operations],
+		available: ({ target }: Tool) => !target || compatible(target.kind, !target.tick),
+	};
 }
