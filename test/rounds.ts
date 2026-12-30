@@ -1,6 +1,6 @@
 // Worker facet staged by push.test. The stock faux script emits either text or calls.
 // Give it real mixed-content rounds, both kinds of onYield continuation and a tool barrier.
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import {
@@ -66,6 +66,7 @@ export default defineFacet((_host, self) =>
 				hook(ToolTask, {
 					async afterTool(call, result) {
 						const { gate } = call.arguments;
+						if (typeof gate === "string") writeFileSync(`${gate}.held`, "");
 						while (typeof gate === "string" && existsSync(gate)) await delay(20);
 						return { ...result, output: [fauxText("private result @Reviewer")] };
 					},

@@ -61,13 +61,11 @@ function message(entry: EntryRecord): Report | undefined {
 
 // Only keep input metadata for one main run, never its text, tool rounds or results.
 function inputsFor(first: EntryId) {
-	return { first, known: new Map<string, PersonId | undefined>(), senders: new Set<PersonId>(), loaded: false };
+	return { first, known: new Map<string, PersonId | undefined>(), loaded: false };
 }
 type Inputs = ReturnType<typeof inputsFor>;
 
 function record(inputs: Inputs, entry: EntryRecord, older = false) {
-	const author = inputAuthor(entry);
-	if (entry.id >= inputs.first && author?.kind === "person") inputs.senders.add(author.person);
 	const mentions = inputMentions(entry);
 	for (const mention of older ? mentions.toReversed() : mentions) {
 		if (!older || !inputs.known.has(mention.label)) inputs.known.set(mention.label, personOf(mention));
@@ -96,7 +94,7 @@ async function answerReport(
 	{ host, session }: WorkerRuntime,
 	{ conversationId, id }: EntryRecord,
 	answer: string,
-	{ known, senders }: Inputs,
+	{ known }: Inputs,
 	context: Context,
 ): Promise<Report | undefined> {
 	const rows = await host.root(
@@ -109,7 +107,7 @@ async function answerReport(
 		},
 		withAbortSignal(AbortSignal.timeout(10_000), context),
 	);
-	// Ambiguous names, other kinds and this run’s senders still mask shorter labels.
+	// Ambiguous names and other kinds still mask shorter labels.
 	const names = new Map<string, PersonId | undefined>();
 	for (const { party, name } of rows) {
 		if (party.kind === "person" && name && !known.has(name))
@@ -117,7 +115,7 @@ async function answerReport(
 	}
 	const labels = [];
 	for (const [label, person] of [...known, ...names]) {
-		if (answer.includes(`@${label}`)) labels.push(person && !senders.has(person) ? { label, person } : { label });
+		if (answer.includes(`@${label}`)) labels.push(person ? { label, person } : { label });
 	}
 	if (labels.some((row) => row.person))
 		return { answer, labels, conversation: conversationKey(conversationId), entry: String(id) };

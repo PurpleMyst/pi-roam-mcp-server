@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import dns from "node:dns/promises";
 import { once } from "node:events";
-import { copyFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import https from "node:https";
 import { isIP } from "node:net";
@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { duplexPair } from "node:stream";
 import { type TestContext, test } from "node:test";
-import { setImmediate } from "node:timers/promises";
+import { setTimeout as delay, setImmediate } from "node:timers/promises";
 import { BACKGROUND_CONTEXT as ctx, type PersonId, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { mentionPart, PartyMention } from "@earendil-works/pi-roam/v1/mentions";
@@ -145,7 +145,7 @@ test("MCP follows someone else’s existing session; only new signed metadata le
 	);
 });
 
-test("mentions follow native chips and final @names, not examples, echoes or private sessions", async (t) => {
+test("mentions follow native chips and final @names, not examples, self-messages or private sessions", async (t) => {
 	const { server, person, workspace, owner, rpc, call } = await fixture(t);
 	const other = await connectTo(server, "other", "Reviewer Two");
 	const script = [
@@ -185,26 +185,36 @@ test("mentions follow native chips and final @names, not examples, echoes or pri
 	await send(chat, "people", "@Reviewer ", elsewhere);
 	await send(chat, "people", chip, " secret chat ", chip);
 	const prompt = await create(true);
-	// Answering the subscriber by name must not create a feedback loop.
-	await call("roam.conversation.send", { ...prompt, text: "My own prompt", request_id: "echo" });
-	await send(prompt, "agent", "Secret question for ", chip);
+	// My own chips stay silent. The agent addressing me explicitly is a separate event.
+	await server.host.root(
+		async (root) => {
+			const native = await root.get(AgentConversation, prompt);
+			for (const to of ["people", "agent"] as const)
+				await native.submit!({ to, parts: [chip], whenBusy: "followUp", requestId: crypto.randomUUID() }, root);
+		},
+		ctx,
+		{ principal: { kind: "person", person, name: "Reviewer" } },
+	);
 	const waitFor = async (count: number) => {
 		const signal = AbortSignal.timeout(20_000);
 		while (calls.length < count + 1) await once(receiver, "delivery", { signal });
 	};
 	await waitFor(2);
+	await send(prompt, "agent", "Secret question for ", chip);
+	await waitFor(3);
 	// The newest input chip wins over a person with a matching display name.
 	await send(prompt, "agent", "Someone else: ", elsewhere);
 	await send(prompt, "agent", "Ask ", mentionPart(PartyMention, { kind: "person", person }, "Lead Reviewer"));
-	await waitFor(4);
+	await waitFor(5);
 	await send(prompt, "agent", "Back to ", chip);
-	await waitFor(6);
+	await waitFor(7);
 	// No previous chip: resolve the answer against the session’s own list of people.
 	const fresh = await create(true);
 	await send(fresh, "agent", "Request a review");
-	await waitFor(7);
+	await waitFor(8);
 	const expected = [
 		[chat, "message", "@Reviewer secret chat @Reviewer"],
+		[prompt, "answer", script[0]],
 		[prompt, "message", "Secret question for @Reviewer"],
 		[prompt, "message", "Ask @Lead Reviewer"],
 		[prompt, "answer", script[3]],
@@ -234,6 +244,8 @@ test("completed main utterances arrive once each while the tool is still outstan
 	const dir = mkdtempSync(join(tmpdir(), "roam-rounds-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const gate = join(dir, "hold");
+	const start = join(dir, "start");
+	writeFileSync(start, "");
 	writeFileSync(gate, "");
 	writeFileSync(
 		join(dir, "plugin.json"),
@@ -256,8 +268,9 @@ test("completed main utterances arrive once each while the tool is still outstan
 	const continued = "Continuing for @Reviewer.";
 	const deciding = "Deciding for @Reviewer.";
 	const script = [
-		round(["I heard @Reviewer."]),
+		round(["I heard you."]),
 		"Ready.",
+		callAnswer("unavailable", { prose: ["Working."], gate: start }),
 		round([
 			"x@Reviewer @Reviewer2 @Reviewer_ @Reviewer Two `@Reviewer` [@Reviewer](https://example.test)\n\n> @Reviewer",
 		]),
@@ -309,7 +322,11 @@ test("completed main utterances arrive once each while the tool is still outstan
 	let held: string;
 	try {
 		await call("roam.conversation.send", { ...target, text: "My own prompt", request_id: "echo" });
-		await other.call("roam.conversation.send", { ...target, text: "x".repeat(90000), request_id: "long" });
+		await call("roam.conversation.send", { ...target, text: "x".repeat(90000), request_id: "long" });
+		const signal = AbortSignal.timeout(15000);
+		while (!existsSync(`${start}.held`)) await delay(20, undefined, { signal });
+		await call("roam.conversation.send", { ...target, text: "Check progress", mode: "steer", request_id: "steer" });
+		rmSync(start);
 		await waitFor(4);
 		const a = await check(1, first.join("\n\n"), "working", true);
 		await check(2, continued, "working");
@@ -318,10 +335,13 @@ test("completed main utterances arrive once each while the tool is still outstan
 		assert.notEqual(a, held);
 		assert.equal((await rpc("events/subscribe", mentions)).result.id, result.id);
 		assert.deepEqual(
-			(await call("roam.conversation.read", target)).entries.map((e: { text: string }) => e.text),
-			[continued, deciding],
+			(await call("roam.conversation.read", { ...target, limit: 100 })).entries
+				.map((e: { text: string }) => e.text)
+				.slice(-3),
+			["Check progress", continued, deciding],
 		);
 	} finally {
+		rmSync(start, { force: true });
 		rmSync(gate, { force: true });
 	}
 	await waitFor(5);
