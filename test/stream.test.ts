@@ -90,6 +90,8 @@ test("search, reads and notifications use the caller's live Read and never retur
 	assert.ok(toolCall);
 	for (const entry of [String(toolCall.id), "9007199254740991"]) {
 		const jump = await call("roam.conversation.read", { ...target, entry });
+		assert.equal(jump.url, null);
+		assert.equal(jump.url_reason, "not_displayed");
 		assert.equal(jump.not_displayed, true);
 		assert.deepEqual(jump.entries, []);
 		assert.doesNotMatch(JSON.stringify(jump), /Private tool data|no_such_tool/);

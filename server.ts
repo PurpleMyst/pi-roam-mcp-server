@@ -93,6 +93,7 @@ function validTool(t: Tool) {
 		const { target } = t;
 		if (target !== undefined) {
 			if (target.kind.kind !== "thing" || !target.kind.contract || !target.kind.info) return false;
+			if (target.mainView !== undefined && (typeof target.mainView !== "string" || !target.mainView)) return false;
 			if (target.tick !== undefined && (typeof target.tick !== "string" || !target.tick)) return false;
 		}
 		for (const hint of [t.readOnly, t.destructive, t.openWorld, target?.home])
@@ -155,7 +156,7 @@ export default defineFacet((host) => {
 			}),
 			...docsTools,
 			...sessionTools,
-			...collabTools,
+			...collabTools(() => tools.value.filter(available)),
 			...operations,
 			...modelTools(self),
 			...decisionTools,

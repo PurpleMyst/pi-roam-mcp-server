@@ -26,6 +26,7 @@ import { AgentConversation, ChatEntry } from "@earendil-works/pi-roam/v1/session
 import type { ConversationView, EntryId, EntryRecord, LiveState } from "@earendil-works/pi-roam/v1/worker";
 import { needsAttention } from "./decisions.ts";
 import type { Observe, Pulse, Reason, Snapshot } from "./events-api.ts";
+import { arrival, publicBase, unavailable } from "./links.ts";
 import { answerText, toolRound } from "./mentions.ts";
 import { diagnostic, displayName, openSession } from "./sessions.ts";
 import { type Call, checked, type Persona, sessionId, type Tool, ToolError, tool } from "./tools.ts";
@@ -327,7 +328,7 @@ export const streamTools: Tool[] = [
 					encodeCursor({ session, conversation, direction, entry });
 				if (target && !entries.length) {
 					// Treat gaps and hidden rows alike. Never mint a cursor beyond the observed head.
-					const hidden = { ...about, entries, not_displayed: true };
+					const hidden = { ...unavailable("not_displayed"), ...about, entries, not_displayed: true };
 					if (head === undefined || target > head) return hidden;
 					return {
 						...hidden,
@@ -340,6 +341,9 @@ export const streamTools: Tool[] = [
 				return {
 					...about,
 					entries,
+					...(target
+						? arrival(await publicBase(ctx), session, ["-", "~c", conversation, "~entry", String(target)], true)
+						: {}),
 					cursor: mark("after", end),
 					more: target ? end < (head ?? 0) : forward && more,
 					...(!forward && more && boundary ? { older: mark("before", boundary) } : {}),

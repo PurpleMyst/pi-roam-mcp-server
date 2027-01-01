@@ -8,6 +8,7 @@ import { DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
 import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { control } from "../control.ts";
+import { relay } from "./address.ts";
 import { fixture } from "./pi.ts";
 
 const describe = "roam.thing.describe";
@@ -26,13 +27,14 @@ const item = {
 
 test("a project widget keeps shared state; inherited reads never redirect a write to its home", async (t) => {
 	const { call, workspace, person, server, store } = await fixture(t);
-	const project = await call("roam.project.create", { workspace, name: "Cuts", folder: server.home });
+	const { workspace: projectId } = await call("roam.project.create", { workspace, name: "Cuts", folder: server.home });
+	const project = { workspace: projectId };
 	const { session } = await call("roam.session.create", { ...project, name: "View" });
 	const offer = await call(describe, { ...project, kind: WidgetKind.name });
 	assert.equal(offer.native_make, true);
 	assert.deepEqual(offer.tools, ["roam.widget.create"]);
-	const made = await call("roam.widget.create", { ...project, name: "Latest", html });
-	const { widget } = made;
+	const { widget, workspace: via } = await call("roam.widget.create", { ...project, name: "Latest", html });
+	const made = { widget, workspace: via };
 	assert.equal(made.workspace, project.workspace);
 	assert.deepEqual((await store.thing(widget, ctx))?.madeBy, { kind: "person", person });
 	const through = { workspace: session, widget };
@@ -45,6 +47,8 @@ test("a project widget keeps shared state; inherited reads never redirect a writ
 	assert.deepEqual(await call("roam.widget.state", through), {
 		widget,
 		home: project.workspace,
+		url: null,
+		url_reason: "no_public_base",
 		newest_version: 1,
 		revision: 0,
 		value: {},
@@ -69,7 +73,7 @@ test("a project widget keeps shared state; inherited reads never redirect a writ
 
 test("native version updates and plugin switches keep the same widget and invalidate stale offers", async (t) => {
 	const { server, call, workspace, owner } = await fixture(t);
-	const made = await call("roam.widget.create", { workspace, name: "Latest", html });
+	const made = { workspace, widget: (await call("roam.widget.create", { workspace, name: "Latest", html })).widget };
 	const query = { workspace, thing: made.widget };
 	await call("roam.widget.change_state", { ...made, changes });
 	await server.host.root(
@@ -96,6 +100,8 @@ test("native version updates and plugin switches keep the same widget and invali
 	assert.deepEqual(await call("roam.widget.state", made), {
 		widget: made.widget,
 		home: workspace,
+		url: null,
+		url_reason: "no_public_base",
 		newest_version: 2,
 		revision: 1,
 		value: { latest: { title: "Cut 17" } },
@@ -104,6 +110,7 @@ test("native version updates and plugin switches keep the same widget and invali
 
 test("native grants, not the discovery snapshot or a workspace role, decide access", async (t) => {
 	const { call, server, store, workspace: parent, owner, person } = await fixture(t);
+	await relay(server, "https://relay.example");
 	const by = { kind: "person", person: owner.person } as const;
 	const workspace = await store.makeWorkspace(
 		{
@@ -126,6 +133,8 @@ test("native grants, not the discovery snapshot or a workspace role, decide acce
 	await store.setRole({ ...share, thing: widget, role: "viewer" }, ctx);
 	await assert.rejects(call("roam.thing.list", { workspace }));
 	const direct = await call(describe, query);
+	assert.equal(direct.url, `https://relay.example/at/w/${workspace}/t/${widget}`);
+	assert.equal(direct.session_url, undefined);
 	assert.deepEqual(direct.ticks, ["read"]);
 	assert.deepEqual(direct.tools, ["roam.widget.state", "roam.widget.change_state"]);
 	await server.host.root(
@@ -161,8 +170,8 @@ test("native grants, not the discovery snapshot or a workspace role, decide acce
 test("canvas reads follow stacking order, not request order; existing IDs are not replacements", async (t) => {
 	const { call, workspace: parent, server, store, person } = await fixture(t);
 	const { workspace } = await call("roam.project.create", { workspace: parent, name: "Launch", folder: server.home });
-	const made = await call("roam.board.create", { workspace, name: "Sketch" });
-	const { board } = made;
+	const { board, workspace: via } = await call("roam.board.create", { workspace, name: "Sketch" });
+	const made = { board, workspace: via };
 	assert.equal(made.workspace, workspace);
 	const add = (items: unknown[]) => call("roam.board.add", { ...made, items });
 	const read = (args = {}) => call("roam.board.read", { ...made, ...args });
@@ -284,7 +293,7 @@ test("widget inputs and responses are bounded, closed and never yield a partial 
 	const { call, workspace } = await fixture(t);
 	const make = (html: string) => call("roam.widget.create", { workspace, name: "Test", html });
 	await assert.rejects(make("🌱".repeat(524289)), /2 MiB/);
-	const made = await make(html);
+	const made = { workspace, widget: (await make(html)).widget };
 	const change = (changes: unknown[]) => call("roam.widget.change_state", { ...made, changes });
 	const set = (key: string, value: unknown) => ({ op: "set", key, value });
 	let deep: unknown = 1;

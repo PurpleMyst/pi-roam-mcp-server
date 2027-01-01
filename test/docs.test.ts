@@ -89,7 +89,12 @@ test("discover the installed guides and read them by ID, never by path or from p
 test("the installed Native Things examples work with actual project, session and Thing IDs", async (t) => {
 	const { call, workspace, server } = await fixture(t);
 	const { text } = await call("roam.docs.read", { doc: "purplemyst.mcp:tools", section: "Native Things" });
-	const project = await call("roam.project.create", { workspace, name: "Video", folder: server.home });
+	const { workspace: projectId } = await call("roam.project.create", {
+		workspace,
+		name: "Video",
+		folder: server.home,
+	});
+	const project = { workspace: projectId };
 	const { session } = await call("roam.session.create", { ...project, name: "Watch" });
 	const ids: Record<string, string> = { PROJECT_ID: project.workspace, SESSION_ID: session };
 	const [offer, lookup, create, change, read, add] = Array.from(

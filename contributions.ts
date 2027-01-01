@@ -24,7 +24,7 @@ export type Call = {
 export type Tool = {
 	name: string;
 	// Discovery metadata, never a dispatch table. No tick means the workspace Make offer.
-	target?: { kind: AnyKind; tick?: string; home?: boolean };
+	target?: { kind: AnyKind; tick?: string; home?: boolean; mainView?: string };
 	description: string;
 	input: Schema;
 	readOnly?: boolean;

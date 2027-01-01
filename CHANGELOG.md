@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0]
+
+- Workspace, project, session and supported Thing results now include browser links. Links use the selected public address and resolve the current hierarchy when opened. Session views can also include a separate embedded Thing link.
+- Exact conversation reads link to the displayed entry, including subagent messages. File and folder reads open the corresponding Roam pane.
+- When a link cannot be verified, expect `url: null` and `url_reason`. Do not guess a URL or retry a successful creation. Pass only schema fields into subsequent calls, not whole receipts.
+- No new tool, permission or credential is needed. Existing connections and subscriptions are compatible. Contributors can opt into [native Thing links](CONTRIBUTING.md#contribute-a-tool).
+
 ## [0.5.1]
 
 - Explicit agent mentions now reach people who prompted or steered the same run. Your own chat and prompt mentions still stay silent.

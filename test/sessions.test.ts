@@ -71,13 +71,14 @@ test("create and configure the intended model and machine without a bootstrap tu
 	const provider = await testModelProvider(server, { workspace, by: owner }, ctx);
 	const preset = { provider, model: "faux-1", thinking: "off" };
 	const chosen = { provider, model: "faux-thinking", thinking: "max" };
-	const project = await call("roam.project.create", {
+	const { workspace: projectId } = await call("roam.project.create", {
 		workspace,
 		name: "Private",
 		folder: server.home,
 		model: preset,
 		private: true,
 	});
+	const project = { workspace: projectId };
 	assert.equal((await other.call("roam.workspace.list")).total, 1);
 	const inherited = await call("roam.session.create", { ...project, name: "Inherited" });
 	const { model, location } = await call("roam.session.inspect", { session: inherited.session });
@@ -232,6 +233,8 @@ test("inspect follows registered and archived agents without waking; an invalid 
 		{
 			conversation,
 			name: "Scout",
+			url: null,
+			url_reason: "unsupported_pane",
 			forked: true,
 			status: "idle",
 			last_activity_at: null,

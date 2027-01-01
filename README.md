@@ -15,6 +15,8 @@
 
 **ChatGPT Dot** participates in your sessions under its own name, just like anyone else.
 
+Ask for a link to a session, a shared Thing or an exact message. [Browser links](docs/tools.md) use Roam’s public address and require normal sign-in. They don’t grant access.
+
 ## <img src="https://raw.githubusercontent.com/PurpleMyst/pi-roam-mcp-server/main/.github/readme/icon-package.svg" width="24" align="absmiddle" alt="" id="-install"> Install
 
 ```sh

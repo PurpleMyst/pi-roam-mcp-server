@@ -32,6 +32,7 @@ import {
 	SessionWorkspace,
 	type SubagentRow,
 } from "@earendil-works/pi-roam/v1/sessions";
+import { arrival, publicBase, unavailable } from "./links.ts";
 import {
 	type Call,
 	checked,
@@ -217,7 +218,16 @@ function runFields(run?: RunState) {
 }
 
 function subagent({ conversation, name, forked, model, location, run, lastActivityAt }: SubagentRow) {
-	return { conversation, name, forked, model, location, ...runFields(run), last_activity_at: lastActivityAt || null };
+	return {
+		...unavailable("unsupported_pane"),
+		conversation,
+		name,
+		forked,
+		model,
+		location,
+		...runFields(run),
+		last_activity_at: lastActivityAt || null,
+	};
 }
 
 export const sessionTools: Tool[] = [
@@ -228,11 +238,13 @@ export const sessionTools: Tool[] = [
 			"List live workspaces and projects, IDs and roles. Global first. Archived places → roam.workspace.archived.",
 		input: obj({ workspace: opt(workspaceField), ...pageFields }),
 		async run(args, { ctx }) {
+			const base = await publicBase(ctx);
 			const { items, ...page } = await listing(ctx, "workspaces", args);
 			return {
 				...page,
 				workspaces: items.map((row) => ({
 					workspace: row.workspace,
+					...arrival(base, row.workspace),
 					name: displayName(row),
 					kind: row.kind,
 					role: row.role,
@@ -249,11 +261,13 @@ export const sessionTools: Tool[] = [
 			"List live sessions under a workspace (default Global), recent first. attention is activity, not your inbox.",
 		input: obj({ workspace: opt(workspaceField), ...pageFields }),
 		async run(args, { ctx }) {
+			const base = await publicBase(ctx);
 			const { items, ...page } = await listing(ctx, "sessions", args);
 			return {
 				...page,
 				sessions: items.map(({ workspace, name, path, role, activity }) => ({
 					session: workspace,
+					...arrival(base, workspace, [], true),
 					name,
 					workspace: path.at(-2)?.workspace,
 					workspace_name: path.length === 2 ? "Global" : path.at(-2)?.name,
@@ -284,6 +298,7 @@ export const sessionTools: Tool[] = [
 				]),
 				NO_SESSION,
 			);
+			const base = await publicBase(ctx);
 			const info = here.info.value;
 			if (!info.present || agent.state.value.kind !== "live" || !agent.granted.has("read"))
 				throw new ToolError(NO_SESSION);
@@ -292,6 +307,7 @@ export const sessionTools: Tool[] = [
 			const seen = conversations.rows.find((row) => row.conversation === main);
 			return {
 				session,
+				...arrival(base, session, [], true),
 				name: info.name,
 				workspace: info.parent,
 				private: info.private,

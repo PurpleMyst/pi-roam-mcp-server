@@ -15,7 +15,7 @@ The checks cover TypeScript, Biome and `pi-roam plugin check`. Tests use real te
 In a Pi Roam 1.12 plugin, pin `pi-roam-mcp-server` in `dependencies` for the v1 TypeScript contract. Install and enable the bridge on the Pi separately: importing the package doesn’t run it.
 
 ```sh
-pnpm add --save-exact pi-roam-mcp-server@0.5.1
+pnpm add --save-exact pi-roam-mcp-server@0.6.0
 ```
 
 For example, put this in the `server.ts` of a plugin named `example.labels`:
@@ -48,6 +48,7 @@ Apply the plugin and refresh `tools/list`. Call `example.workspace.label` with a
 - `tool` infers the arguments from a Roam object schema. The bridge authenticates the person, rate-limits calls, records activity and validates the input before `run`. Acquire native references with `ctx`, not a server hold. Check the required grants before acting; `who` is for attribution.
 - Return JSON data, or `call.picture(metadata, base64Png)` for JSON metadata plus an MCP image block. Only pass client-safe messages to `call.refuse(message)`. Other exceptions are redacted.
 - `readOnly`, `destructive` and `openWorld` describe effects. Optional `target: { kind, tick?, home? }` adds scoped discovery via `roam.thing.describe`: omit `tick` for a Make offer, or specify the required tick and `home: true` for home-only operations. This is not a permission check.
+- For a kind with a default, session-compatible main view, add `mainView: "board"` to its read target (`tick: "read"`) and its create target. Replace `board` with the Thing ID field in the input or receipt. Supply the actual workspace in the input or return it as `via`. PRMS checks the current placement and Read before adding links to the result or picture metadata. Older hosts ignore this optional v1 field.
 
 ## Optional Linux tunnel checks
 

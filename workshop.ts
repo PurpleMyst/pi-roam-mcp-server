@@ -10,6 +10,7 @@ import {
 	obj,
 	opt,
 	pathParts,
+	pathSegments,
 	RolePlaces,
 	reaches,
 	resolvedPath,
@@ -28,6 +29,7 @@ import {
 	machineAvailable,
 	reachMachine,
 } from "@earendil-works/pi-roam/v1/server/environments";
+import { arrival, publicBase } from "./links.ts";
 import { openSession, sessionChoices } from "./sessions.ts";
 import { type Call, checked, sessionId, type Tool, ToolError, textPage, tool } from "./tools.ts";
 
@@ -208,6 +210,12 @@ export const workshopTools: Tool[] = [
 						session,
 						machine,
 						folder,
+						...arrival(
+							await publicBase(ctx),
+							session,
+							["-", "~side", "pi.files.pane", machine, ...pathSegments(folder)],
+							true,
+						),
 						entries,
 						total: status.count,
 						...(end < Math.min(ENTRY_LIMIT, status.count) ? { next_offset: end } : {}),
@@ -235,7 +243,19 @@ export const workshopTools: Tool[] = [
 			return atPath(call, session, path, async ({ machine, path: folder, context }) => {
 				const files = await call.ctx.get(Files, { workspace: session, machine });
 				const found = await files.search({ folder, query, ...(only ? { only } : {}) }, context);
-				return { session, machine, folder, files: found.files, partial: found.partial };
+				return {
+					...arrival(
+						await publicBase(call.ctx),
+						session,
+						["-", "~side", "pi.files.pane", machine, ...pathSegments(folder)],
+						true,
+					),
+					session,
+					machine,
+					folder,
+					files: found.files,
+					partial: found.partial,
+				};
 			});
 		},
 	}),
@@ -257,7 +277,18 @@ export const workshopTools: Tool[] = [
 				const file = await files.read({ path }, context);
 				if (file.kind !== "text")
 					throw new ToolError("This file is not UTF-8 text or exceeds the 1 MiB Files preview limit.");
-				return { session, machine, size: file.size, ...textPage(file.text, offset, limit) };
+				return {
+					...arrival(
+						await publicBase(call.ctx),
+						session,
+						["-", "~side", "pi.files.file", machine, ...pathSegments(path)],
+						true,
+					),
+					session,
+					machine,
+					size: file.size,
+					...textPage(file.text, offset, limit),
+				};
 			});
 		},
 	}),

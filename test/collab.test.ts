@@ -8,7 +8,13 @@ test("a persona creates a native project and collaborates on its live Markdown",
 	const { call, workspace, server, store, person } = await fixture(t);
 	const { things } = await call("roam.thing.list", { workspace, kind: "pi.environments.machine" });
 	const machine = things.find((row: { kind: string }) => row.kind === "pi.environments.this-device").thing;
-	const project = await call("roam.project.create", { workspace, name: "Launch", folder: server.home, machine });
+	const { workspace: projectId } = await call("roam.project.create", {
+		workspace,
+		name: "Launch",
+		folder: server.home,
+		machine,
+	});
+	const project = { workspace: projectId };
 	const row = await store.workspace(project.workspace, ctx);
 	assert.equal(row?.parent, workspace);
 	assert.equal(row?.kind, "pi.coding.project");
@@ -62,8 +68,13 @@ test("a persona creates a native project and collaborates on its live Markdown",
 	assert.equal(next.next_offset, undefined);
 
 	const page = await call("roam.document.read", { workspace: session, document, limit: 2 });
-	assert.deepEqual(page, { markdown: "A🌱", next_offset: 2 });
-	assert.deepEqual(await call("roam.document.read", { document, offset: page.next_offset }), { markdown: "B and B" });
+	assert.deepEqual(page, { via: session, url: null, url_reason: "no_public_base", markdown: "A🌱", next_offset: 2 });
+	assert.deepEqual(await call("roam.document.read", { document, offset: page.next_offset }), {
+		via: project.workspace,
+		url: null,
+		url_reason: "no_public_base",
+		markdown: "B and B",
+	});
 
 	await assert.rejects(
 		call("roam.document.edit", {

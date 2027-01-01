@@ -179,7 +179,15 @@ test("mentions follow native chips and final @names, not examples, self-messages
 			{ principal: owner },
 		);
 	}
-	const create = (shared: boolean) => other.call("roam.session.create", { workspace, name: "Secret", shared, model });
+	const create = async (shared: boolean) => {
+		const { session, conversation } = await other.call("roam.session.create", {
+			workspace,
+			name: "Secret",
+			shared,
+			model,
+		});
+		return { session, conversation };
+	};
 	await send(await create(false), "people", chip);
 	const chat = await create(true);
 	await send(chat, "people", "@Reviewer ", elsewhere);
@@ -283,12 +291,13 @@ test("completed main utterances arrive once each while the tool is still outstan
 		last,
 	];
 	const provider = await testModelProvider(server, { workspace, by: owner, script }, ctx);
-	const target = await other.call("roam.session.create", {
+	const receipt = await other.call("roam.session.create", {
 		workspace,
 		shared: true,
 		name: "Run",
 		model: { provider, model: "faux-1", thinking: "off" },
 	});
+	const target = { session: receipt.session, conversation: receipt.conversation };
 	const { calls, receiver } = callback(t);
 	const { result } = await rpc("events/subscribe", mentions);
 	const waitFor = async (count: number) => {

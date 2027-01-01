@@ -40,6 +40,7 @@ import {
 	SessionDefaultsKind,
 	SessionWorkspace,
 } from "@earendil-works/pi-roam/v1/sessions";
+import { arrival, publicBase, thingLink, unavailable } from "./links.ts";
 import { displayName, openSession } from "./sessions.ts";
 import { type Call, checked, nameField, type Tool, ToolError, textPage, tool, workspaceId } from "./tools.ts";
 
@@ -87,7 +88,7 @@ async function openDocument<T extends "read" | "write">(
 		tick,
 	);
 	if (!document) throw new ToolError(NO_DOCUMENT);
-	return document;
+	return { document, via: at };
 }
 
 // Match Roam's caller-visible picker, not the privileged server-side make path.
@@ -107,6 +108,7 @@ async function defaultsHere(ctx: Call["ctx"], workspace: WorkspaceId, kind: Kind
 }
 
 async function inspect(ctx: Call["ctx"], workspace: WorkspaceId) {
+	const base = await publicBase(ctx);
 	const here = await ctx.get(Workspace, { workspace });
 	const { info, granted } = here;
 	if (!info.value.present) throw new ToolError(NO_WORKSPACE);
@@ -116,6 +118,7 @@ async function inspect(ctx: Call["ctx"], workspace: WorkspaceId) {
 	const { kind, parent, private: personal } = info.value;
 	return {
 		workspace,
+		...arrival(base, workspace, [], kind === SessionWorkspace.name),
 		name: displayName(info.value),
 		kind,
 		parent,
@@ -138,7 +141,7 @@ const modelField = described(
 );
 const markdownField = described(DocumentMarkdown, "Live Markdown, ≤2 MiB UTF-8.");
 
-export const collabTools: Tool[] = [
+export const collabTools = (catalog: () => readonly Tool[]): Tool[] => [
 	tool({
 		name: "roam.workspace.inspect",
 		description: "Inspect workspace, parent, privacy, allowed kinds, ticks and readable session defaults. No worker.",
@@ -179,7 +182,11 @@ export const collabTools: Tool[] = [
 					{ principal: ctx.principal },
 				)
 				.catch(() => null);
-			return { session, conversation };
+			return {
+				session,
+				conversation,
+				...(conversation ? arrival(await publicBase(ctx), session, [], true) : unavailable("read_unverified")),
+			};
 		},
 	}),
 	tool({
@@ -198,10 +205,11 @@ export const collabTools: Tool[] = [
 		destructive: false,
 		async run({ workspace, name, ...input }, { ctx }) {
 			const place = await maker(ctx, workspace, Project);
-			return checked(
+			const made = await checked(
 				place.makeWorkspace({ kind: Project.name, name: name.trim(), input: input satisfies ProjectInput }, ctx),
 				"Project refused. Check the folder, machine access and offered model.",
 			);
+			return { ...made, ...arrival(await publicBase(ctx), made.workspace) };
 		},
 	}),
 	tool({
@@ -223,6 +231,7 @@ export const collabTools: Tool[] = [
 		}),
 		readOnly: true,
 		async run({ workspace, kind = NO_KIND, inherited, query = "", offset = 0, limit = 25 }, { ctx }) {
+			const base = await publicBase(ctx);
 			const list = await checked(
 				ctx.get(ThingsList, { workspace, kind, from: inherited ? "" : "here" }),
 				NO_WORKSPACE,
@@ -235,19 +244,24 @@ export const collabTools: Tool[] = [
 			const visible = rows.filter((row) => row.letIn && row.available && !row.hidden && matches(row.name, words));
 			visible.sort(compareNames);
 			const end = offset + limit;
-			const things = visible.slice(offset, end).map(({ thing, kind, name, from, ticks }) => ({
-				thing,
-				kind,
-				name,
-				workspace: from ?? workspace,
-				ticks,
-			}));
+			const tools = catalog();
+			const things = visible.slice(offset, end).map((row) => {
+				const { thing, kind, name, from, ticks } = row;
+				return {
+					...thingLink(base, workspace, row, tools),
+					thing,
+					kind,
+					name,
+					workspace: from ?? workspace,
+					ticks,
+				};
+			});
 			return { things, total: visible.length, ...(end < visible.length ? { next_offset: end } : {}) };
 		},
 	}),
 	tool({
 		name: "roam.document.create",
-		target: { kind: DocumentKind },
+		target: { kind: DocumentKind, mainView: "document" },
 		description:
 			"Create a live Markdown document in a workspace or session. Up to 2 MiB UTF-8. Never replay a create.",
 		input: obj({ workspace: workspaceId, name: nameField, markdown: opt(markdownField) }),
@@ -263,7 +277,7 @@ export const collabTools: Tool[] = [
 	}),
 	tool({
 		name: "roam.document.read",
-		target: { kind: DocumentKind, tick: "read" },
+		target: { kind: DocumentKind, tick: "read", mainView: "document" },
 		description:
 			"Read live Markdown. Offset and limit count code points. Page via next_offset; edits can shift pages.",
 		input: obj({
@@ -273,10 +287,10 @@ export const collabTools: Tool[] = [
 		}),
 		readOnly: true,
 		async run({ offset = 0, limit = 8000, ...at }, { ctx }) {
-			const document = await openDocument(ctx, at, "read");
+			const { document, via } = await openDocument(ctx, at, "read");
 			const { markdown } = await checked(document.readText({}, ctx), NO_DOCUMENT);
 			const { text, ...page } = textPage(markdown, offset, limit);
-			return { markdown: text, ...page };
+			return { via, markdown: text, ...page };
 		},
 	}),
 	tool({
@@ -286,7 +300,7 @@ export const collabTools: Tool[] = [
 		input: obj({ ...target, edits: described(DocumentEdits, "1–100 ordered {old, new} exact text replacements.") }),
 		destructive: true,
 		async run({ edits, ...at }, { ctx }) {
-			const document = await openDocument(ctx, at, "write");
+			const { document } = await openDocument(ctx, at, "write");
 			await checked(
 				document.edit({ edits }, ctx),
 				"Edit refused. Read again, match each old text exactly once and keep the result within 2 MiB UTF-8.",
@@ -302,7 +316,7 @@ export const collabTools: Tool[] = [
 		input: obj({ ...target, markdown: markdownField }),
 		destructive: true,
 		async run({ markdown, ...at }, { ctx }) {
-			const document = await openDocument(ctx, at, "write");
+			const { document } = await openDocument(ctx, at, "write");
 			await checked(
 				document.writeText({ markdown }, ctx),
 				"Write refused. Check access and document size (2 MiB UTF-8).",

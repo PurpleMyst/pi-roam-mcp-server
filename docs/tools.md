@@ -2,6 +2,12 @@
 
 `tools/list` returns the input schemas. Tool names are literal dotted strings. Each call acts as the person bound to the bearer, never the owner or the session’s agent. A listing is not a grant. Roam checks permissions again when you act.
 
+**Use emitted URLs verbatim; when `url` is null do not assemble or guess a fallback.** Check `url_reason`. A successful create still counts. Links require browser sign-in, normal access and network reachability; they are not invitations. Copy only input fields into later calls.
+
+- For an exact message, use `roam.conversation.read` with session, conversation and entry. Search hits and conversation keys alone are not verified message links.
+- For a Thing, use `roam.thing.describe` through the same workspace you read it through. `url` opens the Thing directly. Use `session_url` when available to open it beside the conversation. These views can differ.
+- Use `roam.file.read` for one file. List and search links open the folder, not individual hits. Paths can change.
+
 Each person can start 20 calls per second, burst 120, shared across `tools/call` and `events/*`. Rate-limited calls never start or enter the activity log. Slow down; don’t replay a batch. Tool discovery and webhook deliveries don’t count.
 
 Invalid arguments point to the schema field (for example `/location/kind`), or its parent for an unknown field. No caller-supplied key or value is quoted. Follow the exact schema in `tools/list`.
