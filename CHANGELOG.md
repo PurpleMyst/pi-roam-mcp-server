@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.0]
+
+- Owner-local audit records measure tool outcomes, duration, response size and bounded diagnostic categories without retaining input, output or raw file paths. Existing audit rows remain readable; rotation archives history without deleting it.
+- Owner-local event delivery history and backlog status expose subscription delivery health without message content or signing data. Existing subscriptions and public event payloads are unchanged.
+- New read-only `roam.file.inspect` returns native file metadata and viewer links, including binary and large files. Existing native Read/Use permissions still apply.
+- Text reads return path, offset and a revision hash. Optional `expected_revision` refuses mismatched content when paging; optional `expected_location` guards file inspect/read.
+- Refresh tool discovery for the new tool and optional arguments. Existing identities, credentials and subscriptions remain compatible.
+
 ## [0.6.0]
 
 - Workspace, project, session and supported Thing results now include browser links. Links use the selected public address and resolve the current hierarchy when opened. Session views can also include a separate embedded Thing link.

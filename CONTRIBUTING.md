@@ -15,7 +15,7 @@ The checks cover TypeScript, Biome and `pi-roam plugin check`. Tests use real te
 In a Pi Roam 1.12 plugin, pin `pi-roam-mcp-server` in `dependencies` for the v1 TypeScript contract. Install and enable the bridge on the Pi separately: importing the package doesn’t run it.
 
 ```sh
-pnpm add --save-exact pi-roam-mcp-server@0.6.0
+pnpm add --save-exact pi-roam-mcp-server@0.7.0
 ```
 
 For example, put this in the `server.ts` of a plugin named `example.labels`:
