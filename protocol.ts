@@ -106,8 +106,10 @@ export function protocol(catalog: () => readonly Tool[]) {
 		if (id !== undefined && typeof id !== "string" && (typeof id !== "number" || !Number.isSafeInteger(id)))
 			return fail(null, -32600, "Invalid request ID.", 400);
 		// Check the envelope even for notifications, but never send them JSON-RPC replies or dispatch work.
-		const reject = (code: number, message: string, status = 400, data?: unknown) =>
-			id === undefined ? empty(400) : fail(id, code, message, status, data);
+		const reject = (code: number, message: string, status = 400, data?: unknown) => {
+			activity.reject("invalid_request");
+			return id === undefined ? empty(400) : fail(id, code, message, status, data);
+		};
 		const revision = request.headers.get("mcp-protocol-version");
 		const stateless = revision === modern;
 		const invalid = () => reject(-32602, "Invalid parameters.", stateless ? 400 : 200);
@@ -182,50 +184,99 @@ export function protocol(catalog: () => readonly Tool[]) {
 				const { name, arguments: args = {} } = params;
 				if (typeof name !== "string" || !record(args)) return invalid();
 				const t = catalog().find((t) => t.name === name);
-				if (!t) return fail(id, -32602, "Unknown tool. Check tools/list.", stateless ? 400 : 200);
+				if (!t) {
+					activity.reject("unknown_tool");
+					return fail(id, -32602, "Unknown tool. Check tools/list.", stateless ? 400 : 200);
+				}
+				if (!admit(call.who.person)) {
+					activity.reject("rate_limited");
+					return success({ isError: true, content: [{ type: "text", text: limited }] });
+				}
+				const attempt = activity.attempt(call.who, t.name, serverInfo.version);
 				try {
-					if (!admit(call.who.person)) throw new ToolError(limited);
-					const output = await activity.track(call.who, t.name, async () => {
-						validate(t, args);
-						return t.run(args, call);
+					validate(t, args);
+					const output = await t.run(args, {
+						...call,
+						audit: {
+							target: (target) => attempt.target(target),
+							correlate: (kind, value) => attempt.correlate(kind, value),
+						},
 					});
 					let result = output instanceof Picture ? output.metadata : output;
+					attempt.returned(t.name, result, args);
 					const target = t.target;
 					if (target?.mainView && record(result)) {
 						const id = args[target.mainView] ?? result[target.mainView];
 						const via = args.workspace ?? result.via;
-						if (typeof id === "string" && typeof via === "string")
-							result = {
-								...result,
-								...(await viewLinks(call.ctx, via as WorkspaceId, id as ThingId, target.kind.name, catalog)),
-							};
+						if (typeof id === "string" && typeof via === "string") {
+							const links = await viewLinks(
+								call.ctx,
+								via as WorkspaceId,
+								id as ThingId,
+								target.kind.name,
+								catalog,
+							);
+							if (links.url) attempt.target({ workspace: via, thing: id });
+							result = { ...result, ...links };
+						}
 					}
 					const text = JSON.stringify(result);
-					return success({
+					const reply = success({
 						content: [
 							{ type: "text", text },
 							...(output instanceof Picture ? [{ type: "image", mimeType: "image/png", data: output.png }] : []),
 						],
 						structuredContent: record(result) ? result : undefined,
 					});
+					attempt.prepared(
+						"prepared_ok",
+						Buffer.byteLength(text),
+						output instanceof Picture ? Buffer.byteLength(output.png) : undefined,
+					);
+					return reply;
 				} catch (err) {
+					attempt.failed(err instanceof ToolError ? err.reason : "unknown");
 					const text =
 						err instanceof ToolError
 							? err.message
 							: "Unavailable or outcome unknown. Check access and current state. Do not retry effects blindly.";
-					return success({ isError: true, content: [{ type: "text", text }] });
+					const reply = success({
+						isError: true,
+						content: [{ type: "text", text }],
+						structuredContent: { audit_id: attempt.id },
+					});
+					attempt.prepared("prepared_error", Buffer.byteLength(text));
+					return reply;
+				} finally {
+					attempt.finish();
 				}
 			}
 			case "events/list":
 			case "events/subscribe":
 			case "events/unsubscribe": {
+				if (!admit(call.who.person)) {
+					activity.reject("rate_limited");
+					return fail(id, -32000, limited, stateless ? 429 : 200);
+				}
+				// Listing the observer's own subscriptions is intentionally outside this log.
+				const attempt =
+					method === "events/list" ? undefined : activity.attempt(call.who, method, serverInfo.version);
 				try {
-					if (!admit(call.who.person)) return fail(id, -32000, limited, stateless ? 429 : 200);
-					const invoke = () => events.request(call.who, method, params);
-					return success(await (method === "events/list" ? invoke() : activity.track(call.who, method, invoke)));
+					const result = await events.request(call.who, method, params);
+					attempt?.returned(method, result, {});
+					const reply = success(result);
+					attempt?.prepared("prepared_ok");
+					return reply;
 				} catch (err) {
-					if (err instanceof EventError) return fail(id, err.code, err.message, 200, err.data);
-					return fail(id, -32603, "Event operation failed.");
+					attempt?.failed(err instanceof EventError ? "refused" : "unknown");
+					const reply =
+						err instanceof EventError
+							? fail(id, err.code, err.message, 200, err.data)
+							: fail(id, -32603, "Event operation failed.");
+					attempt?.prepared("prepared_error");
+					return reply;
+				} finally {
+					attempt?.finish();
 				}
 			}
 			default:

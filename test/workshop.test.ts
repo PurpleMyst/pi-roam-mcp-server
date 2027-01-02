@@ -8,6 +8,7 @@ import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environme
 import { FILES_PAGE, FolderListing } from "@earendil-works/pi-roam/v1/files";
 import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { control } from "../control.ts";
 import { fixture } from "./pi.ts";
 
 async function workshop(t: TestContext) {
@@ -38,7 +39,7 @@ async function workshop(t: TestContext) {
 }
 
 test("roam.shell.exec targets the main folder and returns nonzero exits, bounded output and timeouts", async (t) => {
-	const { call, session, location, home } = await workshop(t);
+	const { call, session, location, home, server } = await workshop(t);
 	const result = await call("roam.shell.exec", {
 		session,
 		expected_location: location,
@@ -61,6 +62,19 @@ test("roam.shell.exec targets the main folder and returns nonzero exits, bounded
 	const timeout = await call("roam.shell.exec", { session, command: "sleep 5", timeout_seconds: 1 });
 	assert.equal(timeout.timed_out, true);
 	assert.equal(timeout.exit_code, null);
+	const audit = (await control(server.dataDir, { action: "activity", query: { operation: "roam.shell.exec" } }))
+		.activity;
+	assert.deepEqual(
+		audit.map(({ result }) => result),
+		["exit_nonzero", "none", "none", "success", "timeout"],
+	);
+	assert.equal(audit[0].target?.session, session);
+	assert.equal(audit[0].target?.machine, location.machine);
+	assert.equal(audit[1].reason, "location_changed");
+	assert.equal(audit[2].reason, "invalid_args");
+	assert.equal(audit[2].target, undefined);
+	assert.equal(audit[3].omitted_bytes, 20004);
+	assert.ok(!JSON.stringify(audit).includes("printf") && !JSON.stringify(audit).includes(location.folder));
 });
 
 test("roam.file.list finds new entries beyond the first native page while another person keeps Files open", async (t) => {

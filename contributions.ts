@@ -11,7 +11,21 @@ import {
 import type { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 
 export type Persona = { person: PersonId; name: string };
+/** Optional telemetry witness. Only set IDs from a native authorization/visibility gate;
+ * never pass raw arguments, paths, prompts, output or exception text. */
+export type AuditTarget = {
+	workspace?: string;
+	session?: string;
+	conversation?: string;
+	entry?: string;
+	thing?: string;
+	machine?: string;
+};
 export type Call = {
+	audit?: {
+		target(value: AuditTarget): void;
+		correlate(kind: "request" | "file", value: string): void;
+	};
 	ctx: Ctx<PiRoamPrincipal>;
 	who: Persona;
 	runtime: ServerRuntime;

@@ -9,7 +9,7 @@ import {
 	type ServerRuntime,
 	Things,
 } from "@earendil-works/pi-roam/v1/server";
-import { Activity } from "./activity.ts";
+import { Activity, activityQuery } from "./activity.ts";
 import { privateDirectory } from "./control.ts";
 import type { openEvents } from "./events.ts";
 import { roamMcp } from "./plugin.ts";
@@ -190,12 +190,24 @@ export class Peers {
 	private async execute(context: Context, events: Events, input?: JsonValue): Promise<JsonValue> {
 		if (!input || typeof input !== "object" || Array.isArray(input)) throw new Refused("Expected command arguments.");
 		const { action, alias, name } = input;
-		if (action === "activity")
+		if (action === "activity") {
+			let result: ReturnType<Activity["query"]> | { activity: ReturnType<Activity["recent"]> };
+			try {
+				result =
+					input.query === undefined
+						? { activity: this.activity.recent() }
+						: this.activity.query(activityQuery(input.query));
+			} catch {
+				throw new Refused("Invalid activity query or unavailable private audit history.");
+			}
 			return {
-				activity: this.activity
-					.recent()
-					.map((row) => ({ ...row, alias: this.peers.find((p) => p.person === row.person)?.alias ?? row.person })),
+				...result,
+				activity: result.activity.map((row) => ({
+					...row,
+					alias: this.peers.find((p) => p.person === row.person)?.alias ?? row.person,
+				})),
 			};
+		}
 		const url = this.url();
 		if (!url) throw new Refused("Pi is starting.");
 		if (action === "status")

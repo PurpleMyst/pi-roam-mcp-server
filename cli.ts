@@ -13,7 +13,9 @@ const help = [
 	"Pi Roam MCP Server — manage client access on a running Pi (local owner only).",
 	`Usage: ${command} --dir <Pi data directory> COMMAND [ALIAS] [OPTIONS]`,
 	"  status                              Show MCP URL, people, events and tunnel health",
-	"  activity                            Recent tool calls by alias (no arguments)",
+	"  activity                            Recent tool calls by alias",
+	"  activity --json --since ISO --limit 500 --operation NAME --session UUID",
+	"             --call-id UUID --before CURSOR --counters (optional filters)",
 	'  create dot --name "ChatGPT Dot"     Create an Editor and private bearer file',
 	"  tunnel dot --id tunnel_...          Connect or refresh the runtime key",
 	"  untunnel dot                        Disconnect and remove the local runtime key",
@@ -89,6 +91,13 @@ const options = {
 	id: { type: "string" },
 	"key-file": { type: "string" },
 	yes: { type: "boolean" },
+	since: { type: "string" },
+	operation: { type: "string" },
+	session: { type: "string" },
+	"call-id": { type: "string" },
+	before: { type: "string" },
+	limit: { type: "string" },
+	counters: { type: "boolean" },
 } as const;
 let json = false;
 async function main() {
@@ -116,20 +125,60 @@ async function main() {
 		throw new Usage("Use --id and optionally --key-file with tunnel only.");
 	if (v.yes && action !== "revoke") throw new Usage("Use --yes only with revoke.");
 	if (action === "revoke" && !v.yes) throw new Usage("Revoke permanently disables an alias. Confirm with --yes.");
+	const filters = {
+		since: v.since,
+		operation: v.operation,
+		session: v.session,
+		call_id: v["call-id"],
+		before: v.before,
+		limit: v.limit === undefined ? undefined : Number(v.limit),
+		counters: v.counters,
+	};
+	const hasFilters = Object.values(filters).some((value) => value !== undefined);
+	if (hasFilters && action !== "activity") throw new Usage("Use audit filters with activity only.");
+	if (
+		v.limit !== undefined &&
+		(!/^\d+$/.test(v.limit) ||
+			!Number.isSafeInteger(filters.limit) ||
+			Number(filters.limit) < 1 ||
+			Number(filters.limit) > 500)
+	)
+		throw new Usage("Use --limit 1 through 500.");
+	const query = hasFilters
+		? Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== undefined))
+		: undefined;
 	const dir = resolve(base);
 	if (action === "tunnel" && json && !v["key-file"]) throw new Usage("--json requires --key-file for tunnel.");
 	const data =
 		action === "tunnel"
 			? await tunnel(dir, alias, v.id!, v["key-file"])
-			: await control(dir, { action, alias, name: v.name });
+			: await control(dir, { action, alias, name: v.name, ...(query === undefined ? {} : { query }) });
 	if (json) {
 		console.log(JSON.stringify({ version: 1, ok: true, data }));
 		return;
 	}
 	if ("activity" in data) {
 		if (!data.activity.length) console.log("No tool activity recorded.");
-		for (const row of data.activity)
-			console.log(row.at, row.alias ?? row.person, row.operation, row.ok ? "ok" : "error");
+		for (const row of data.activity) {
+			const status =
+				row.reply === "prepared_error"
+					? "error"
+					: row.result && row.result !== "success" && row.result !== "none"
+						? row.result
+						: row.ok
+							? "ok"
+							: "error";
+			console.log(
+				row.at,
+				row.alias ?? row.person,
+				row.operation,
+				status,
+				...(row.duration_ms === undefined ? [] : [row.duration_ms + "ms", row.call_id]),
+			);
+		}
+		if (data.cursor_expired) console.log("Cursor is no longer available.");
+		if (data.next_before) console.log("More: --before " + data.next_before);
+		if (data.rejected) console.log("Rejected before admission (process-local):", JSON.stringify(data.rejected));
 		return;
 	}
 	if ("url" in data) console.log("MCP:", data.url);

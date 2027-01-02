@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { connect } from "node:net";
 import { isAbsolute, join } from "node:path";
+import type { ActivityQuery, ActivityRow } from "./activity.ts";
 
 export function privateDirectory(info: Stats) {
 	return (
@@ -105,11 +106,18 @@ type Connection = {
 	health?: { state: string; lastPoll: string | null } | null;
 	subscriptions?: { active: number; mentions?: number; nextExpiry: number | null };
 };
-type History = { activity: { person: string; alias?: string; operation: string; ok: boolean; at: string }[] };
+type History = {
+	activity: (ActivityRow & { alias?: string })[];
+	coverage?: { oldest: string | null; newest: string | null };
+	more?: boolean;
+	next_before?: string;
+	cursor_expired?: boolean;
+	rejected?: { hour: string; invalid_request: number; unknown_tool: number; rate_limited: number }[];
+};
 type Status = { url: string; peers: Connection[] };
 type Issued = Connection & { url: string; authorizationFile: string };
 export function control(dir: string, args: { action: "status" }): Promise<Status>;
-export function control(dir: string, args: { action: "activity" }): Promise<History>;
+export function control(dir: string, args: { action: "activity"; query?: ActivityQuery }): Promise<History>;
 export function control(
 	dir: string,
 	args: { action: "create" | "rotate"; alias: string; name?: string },

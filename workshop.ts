@@ -40,16 +40,20 @@ const filePath = described(
 const OUTPUT_BYTES = 16_384;
 const ENTRY_LIMIT = 10_000;
 
-async function current({ ctx, who }: Call, session: SessionId, expected?: LocationInput) {
+async function current({ ctx, who, audit }: Call, session: SessionId, expected?: LocationInput) {
 	const principal = ctx.principal;
 	if (principal?.kind !== "person" || principal.person !== who.person)
 		throw new ToolError("A signed-in person is required.");
 	const opened = await openSession(ctx, session);
-	if (!opened) throw new ToolError("Session unavailable. Check your access with roam.session.list.");
+	if (!opened) throw new ToolError("Session unavailable. Check your access with roam.session.list.", "unavailable");
+	audit?.target({ session, conversation: opened.main });
 	const { location } = await sessionChoices(ctx, opened);
 	if (!location) throw new ToolError("This session has no working location. Choose a machine and folder in Roam.");
 	if (expected && (expected.machine !== location.machine || expected.folder !== location.folder))
-		throw new ToolError("Working location changed. Check roam.session.inspect before proceeding.");
+		throw new ToolError(
+			"Working location changed. Check roam.session.inspect before proceeding.",
+			"location_changed",
+		);
 	return { location, principal };
 }
 
@@ -77,6 +81,7 @@ async function execute(call: Call, session: SessionId, command: string, seconds:
 	// Slow connection: a move while we waited must not run a command at the previous location.
 	await current(call, session, location);
 	await requireUse();
+	call.audit?.target({ session, machine });
 
 	let tail = Buffer.alloc(0);
 	let dropped = 0;
@@ -102,6 +107,7 @@ async function execute(call: Call, session: SessionId, command: string, seconds:
 	if (!ran.ok && ran.error.code !== "timeout")
 		throw new ToolError(
 			"Command failed to run or was interrupted. Verify the machine and any side effects before retrying.",
+			"unknown",
 		);
 	// A byte window may start inside a UTF-8 character.
 	let start = 0;
@@ -132,7 +138,10 @@ async function atPath<T>(
 		throw new ToolError("Invalid path for this machine.");
 	const context = withAbortSignal(AbortSignal.timeout(15_000), call.ctx);
 	try {
-		return await read({ machine, path: full, context });
+		const result = await read({ machine, path: full, context });
+		call.audit?.target({ session, machine });
+		call.audit?.correlate("file", full);
+		return result;
 	} catch (error) {
 		if (
 			isChordError(error, "forbidden") ||
@@ -140,7 +149,7 @@ async function atPath<T>(
 			isChordError(error, "invalid") ||
 			context.abortSignal?.aborted
 		)
-			throw new ToolError("Path unavailable. Check the path, machine and file permissions in Roam.");
+			throw new ToolError("Path unavailable. Check the path, machine and file permissions in Roam.", "unavailable");
 		throw error;
 	}
 }

@@ -304,7 +304,7 @@ export const streamTools: Tool[] = [
 		description:
 			"Read messages, answers and transcript markers. Jump by entry for intermediate agent text. Can wake a worker and resume work. Default: newest on main. Keep session and conversation; follow more even on empty pages.",
 		input: Read,
-		async run(args, { ctx }) {
+		async run(args, { ctx, audit }) {
 			const target = args.entry ? Number(args.entry) : undefined;
 			if (target !== undefined) {
 				if (!args.conversation || args.cursor)
@@ -351,7 +351,12 @@ export const streamTools: Tool[] = [
 			});
 			const denied = "Session unavailable or transcript access denied.";
 			const result = await checked(read, denied);
-			if (!result) throw new ToolError(denied);
+			if (!result) throw new ToolError(denied, "unavailable");
+			audit?.target({
+				session: result.session,
+				conversation: result.conversation,
+				...(target && result.entries.length ? { entry: String(target) } : {}),
+			});
 			return result;
 		},
 	}),

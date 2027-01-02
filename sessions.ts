@@ -285,8 +285,9 @@ export const sessionTools: Tool[] = [
 		description:
 			"Inspect main key, model, location, last reported run and failure detail, permissions and active/archived subagents. No wake.",
 		input: obj({ session: sessionId }),
-		async run({ session }, { ctx }) {
+		async run({ session }, { ctx, audit }) {
 			const opened = await requiredSession(ctx, session);
+			audit?.target({ session, conversation: opened.main });
 			const { agent, main } = opened;
 			const [here, choices, conversations, subagents, archived] = await checked(
 				Promise.all([
@@ -346,10 +347,11 @@ export const sessionTools: Tool[] = [
 				),
 			),
 		}),
-		async run({ session, conversation, model, location }, { ctx }) {
+		async run({ session, conversation, model, location }, { ctx, audit }) {
 			// Two independent native writes would leave a partial edit if the second were refused.
 			const { agent, main } = await requiredSession(ctx, session);
 			checkMain(main, conversation);
+			audit?.target({ session, conversation });
 			if (location !== undefined && model === undefined) {
 				if (!agent.moveLocation) throw new ToolError("Configure required to change location.");
 				const placed = await checked(
@@ -384,10 +386,12 @@ export const sessionTools: Tool[] = [
 			),
 			request_id: requestKey,
 		}),
-		async run({ session, conversation: expected, text, mode = "queue", request_id }, { ctx, who }) {
+		async run({ session, conversation: expected, text, mode = "queue", request_id }, { ctx, who, audit }) {
 			if (!text.trim()) throw new ToolError("Message text must be non-blank.");
 			const { ref, conversation } = await mainConversation(ctx, session, expected, "send");
 			if (!ref.submit) throw new ToolError("You cannot send to this conversation.");
+			audit?.target({ session, conversation });
+			audit?.correlate("request", request_id);
 			// One native namespace across modes: a mistaken retry must never post twice.
 			const requestId = nativeKey(request_id);
 			try {
@@ -437,8 +441,9 @@ export const sessionTools: Tool[] = [
 		description:
 			"Stop main run on arrival; return queued messages to their composers. Never replay: could stop a newer run.",
 		input: obj(target),
-		async run({ session, conversation: expected }, { ctx }) {
+		async run({ session, conversation: expected }, { ctx, audit }) {
 			const { ref, conversation } = await mainConversation(ctx, session, expected, "stop");
+			audit?.target({ session, conversation });
 			if (!ref.abort) throw new ToolError("You cannot stop this conversation.");
 			await checked(ref.abort(ctx), "Stop refused. Check the main conversation and Stop permission.");
 			return { session, conversation, stop_requested: true };
@@ -450,8 +455,9 @@ export const sessionTools: Tool[] = [
 		description:
 			"Summarize main context, not reset. Configure required. Can spend tokens. Waits for the task; timeout ≠ canceled. Never auto-retry.",
 		input: obj({ ...guarded, instructions: opt(str({ min: 1, max: 4000, pattern: "\\S" })) }),
-		async run({ session, conversation, instructions }, { ctx }) {
+		async run({ session, conversation, instructions }, { ctx, audit }) {
 			const { ref } = await mainConversation(ctx, session, conversation, "configure");
+			audit?.target({ session, conversation });
 			if (!ref.compact) throw new ToolError("Configure required to compact this conversation.");
 			await checked(
 				ref.compact(instructions === undefined ? {} : { instructions }, ctx),
@@ -466,8 +472,9 @@ export const sessionTools: Tool[] = [
 		destructive: false,
 		description: "Rename a live project, session or other non-root workspace for everyone. Its ID stays the same.",
 		input: obj({ workspace: described(workspaceId, "Live non-root workspace or session ID."), name: nameField }),
-		async run({ workspace, name }, { ctx }) {
+		async run({ workspace, name }, { ctx, audit }) {
 			const here = await place(ctx, workspace);
+			audit?.target({ workspace });
 			if (here.info.value.parent === null || !here.setName)
 				throw new ToolError("Choose a non-root workspace you can rename.");
 			const renamed = name.trim();

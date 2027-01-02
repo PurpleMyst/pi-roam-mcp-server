@@ -107,7 +107,11 @@ npx pi-roam-mcp-server activity
 npx pi-roam-mcp-server --help
 ```
 
-`status` shows the address, live display names, person IDs, credential paths, tunnel health, active subscriptions and next expiry (`subscriptions.nextExpiry` in epoch milliseconds, or null). Of those active subscriptions, `subscriptions.mentions` counts [mention watches](events.md#follow-my-mentions). It never prints keys or callback URLs. `activity` shows the last 50 recorded calls across one log rotation, including alias and result, not arguments, prompts or output. Rate-limited calls and event discovery aren’t logged. A successful call doesn’t mean the agent has finished. Add `--json` for scripts.
+`status` shows the address, live display names, person IDs, credential paths, tunnel health, active subscriptions and next expiry (`subscriptions.nextExpiry` in epoch milliseconds, or null). Of those active subscriptions, `subscriptions.mentions` counts [mention watches](events.md#follow-my-mentions). It never prints keys or callback URLs. `activity` shows the last 50 admitted calls, with result and timing metadata. Add `--json` for scripts, or use `--since 2027-01-01T00:00:00Z --operation roam.shell.exec --session <id> --limit 100`, `--call-id <id>`, and `--before <next_before>` for older pages. `--counters` includes bounded, process-local admission rejection counts; ordinary event discovery is not logged.
+
+Version 2 distinguishes tool invocation return (`ok` / `run`), semantic result (including shell nonzero exits, timeouts and accepted receipts), and reply preparation. A refused invocation is not proof of no side effect; successful reply preparation is not proof that the client received it. A receipt is not a completed agent run. Error results include an audit lookup ID where available.
+
+Audit files are owner-private; no prompts, shell commands, output, raw paths, credentials, or arbitrary errors are stored. Native target references are recorded only after authorization; scoped HMAC correlation tokens link repeated visible requests and cursors without retaining raw keys. A terminal record is best effort, so incomplete calls during crashes may be missing. Old records remain readable in their original schema. The active file rotates at one MiB, retaining all archived segments and any legacy archive; there is no automatic history deletion. Queries are paginated and load one bounded segment at a time.
 
 ### Replace a credential
 

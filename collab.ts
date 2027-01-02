@@ -167,13 +167,14 @@ export const collabTools = (catalog: () => readonly Tool[]): Tool[] => [
 			),
 			shared: opt(bool()),
 		}),
-		async run({ workspace, name, ...input }, { ctx, runtime }) {
+		async run({ workspace, name, ...input }, { ctx, runtime, audit }) {
 			const place = await maker(ctx, workspace, SessionWorkspace);
 			const made = await checked(
 				place.makeWorkspace({ kind: SessionWorkspace.name, name: name.trim(), input }, ctx),
 				"Session refused. Check the parent, offered model, machine access and folder.",
 			);
 			const session = sessionOf(made.workspace);
+			audit?.target({ session, workspace });
 			// Creation has committed. An optional read may not turn a success into an apparent failure.
 			const conversation = await runtime.host
 				.root(
@@ -182,6 +183,7 @@ export const collabTools = (catalog: () => readonly Tool[]): Tool[] => [
 					{ principal: ctx.principal },
 				)
 				.catch(() => null);
+			if (conversation) audit?.target({ session, conversation });
 			return {
 				session,
 				conversation,
@@ -203,12 +205,13 @@ export const collabTools = (catalog: () => readonly Tool[]): Tool[] => [
 			private: opt(bool()),
 		}),
 		destructive: false,
-		async run({ workspace, name, ...input }, { ctx }) {
+		async run({ workspace, name, ...input }, { ctx, audit }) {
 			const place = await maker(ctx, workspace, Project);
 			const made = await checked(
 				place.makeWorkspace({ kind: Project.name, name: name.trim(), input: input satisfies ProjectInput }, ctx),
 				"Project refused. Check the folder, machine access and offered model.",
 			);
+			audit?.target({ workspace: made.workspace });
 			return { ...made, ...arrival(await publicBase(ctx), made.workspace) };
 		},
 	}),

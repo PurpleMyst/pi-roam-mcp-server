@@ -219,6 +219,8 @@ test("a rate-limited write is refused before dispatch, independently of another 
 			assert.match(error.message, /Call not started/);
 		}
 		assert.deepEqual(await activity(), before);
+		const counts = await control(first.server.dataDir, { action: "activity", query: { counters: true } });
+		assert.equal(counts.rejected?.at(-1)?.rate_limited, 4);
 		assert.equal((await second.call("roam.person.self")).person, second.person);
 		assert.ok((await second.rpc("events/list")).result.events.length);
 		time += 50;

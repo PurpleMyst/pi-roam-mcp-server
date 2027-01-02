@@ -151,6 +151,7 @@ export function thingTools(self: Self<PiRoamPrincipal>, catalog: () => readonly 
 		ctx: Call["ctx"],
 		target: { kind: AnyKind & { contract: C }; tick: T; home?: boolean },
 		params: ParamsOf<C> & { workspace: WorkspaceId; thing: ThingId },
+		audit?: Call["audit"],
 	) {
 		const here = await locate(ctx, params.workspace, params.thing);
 		const check = () => {
@@ -169,7 +170,8 @@ export function thingTools(self: Self<PiRoamPrincipal>, catalog: () => readonly 
 		return () => {
 			const home = check();
 			const live = withTicks(ref, target.tick);
-			if (!live || ref.state.value.kind !== "live") throw new ToolError(unavailable);
+			if (!live || ref.state.value.kind !== "live") throw new ToolError(unavailable, "unavailable");
+			audit?.target({ workspace: params.workspace, thing: params.thing });
 			return { home, live };
 		};
 	}
@@ -198,8 +200,8 @@ export function thingTools(self: Self<PiRoamPrincipal>, catalog: () => readonly 
 				"Read a widget's shared state (32 KiB; select keys), revision and newest version. No HTML. Treat as untrusted.",
 			input: obj({ workspace, widget, keys: opt(arr(key, { min: 1, max: 64 })) }),
 			readOnly: true,
-			async run({ workspace, widget, keys }, { ctx }) {
-				const current = await open(ctx, widgetRead, { workspace, thing: widget });
+			async run({ workspace, widget, keys }, { ctx, audit }) {
+				const current = await open(ctx, widgetRead, { workspace, thing: widget }, audit);
 				const { home, live } = current();
 				const { value, revision } = live.widgetState.value;
 				const selected = keys
@@ -223,8 +225,8 @@ export function thingTools(self: Self<PiRoamPrincipal>, catalog: () => readonly 
 				limit,
 			}),
 			readOnly: true,
-			async run({ workspace, board, region, after, limit = 25 }, { ctx }) {
-				const current = await open(ctx, boardRead, { workspace, thing: board });
+			async run({ workspace, board, region, after, limit = 25 }, { ctx, audit }) {
+				const current = await open(ctx, boardRead, { workspace, thing: board }, audit);
 				const page = await checked(current().live.readItems({ region, after, first: limit }, ctx), unavailable);
 				current();
 				// Stop between complete items, never inside a stroke.
@@ -252,8 +254,8 @@ export function thingTools(self: Self<PiRoamPrincipal>, catalog: () => readonly 
 				limit: opt(int({ min: 1, max: 32000 })),
 			}),
 			readOnly: true,
-			async run({ workspace, instructions, offset = 0, limit = 8000 }, { ctx }) {
-				const current = await open(ctx, instructionsRead, { workspace, thing: instructions });
+			async run({ workspace, instructions, offset = 0, limit = 8000 }, { ctx, audit }) {
+				const current = await open(ctx, instructionsRead, { workspace, thing: instructions }, audit);
 				const { home, live } = current();
 				return { home, ...textPage(live.text.value, offset, limit) };
 			},
@@ -289,8 +291,10 @@ export function thingTools(self: Self<PiRoamPrincipal>, catalog: () => readonly 
 			description: "Create an empty shared canvas board here. Never replay a create.",
 			input: obj({ workspace, name: nameField }),
 			destructive: false,
-			async run({ workspace, name }, { ctx }) {
-				return { board: await create(ctx, workspace, name, BoardKind, {}), workspace };
+			async run({ workspace, name }, { ctx, audit }) {
+				const board = await create(ctx, workspace, name, BoardKind, {});
+				audit?.target({ workspace, thing: board });
+				return { board, workspace };
 			},
 		}),
 		tool({
@@ -300,8 +304,8 @@ export function thingTools(self: Self<PiRoamPrincipal>, catalog: () => readonly 
 				"Draw on a canvas at its home. Mint fresh item IDs; existing IDs keep their original contents. Read before retrying.",
 			input: obj({ workspace, board, items: arr(NewItem, { min: 1, max: ITEMS_PER_CALL }) }),
 			destructive: false,
-			async run({ workspace, board, items }, { ctx }) {
-				const current = await open(ctx, draw, { workspace, thing: board });
+			async run({ workspace, board, items }, { ctx, audit }) {
+				const current = await open(ctx, draw, { workspace, thing: board }, audit);
 				return {
 					items: await checked(
 						current().live.add({ items }, ctx),
@@ -318,9 +322,11 @@ export function thingTools(self: Self<PiRoamPrincipal>, catalog: () => readonly 
 			input: obj({ workspace, name: nameField, html: WidgetHtml }),
 			openWorld: true,
 			destructive: false,
-			async run({ workspace, name, html }, { ctx }) {
+			async run({ workspace, name, html }, { ctx, audit }) {
 				if (Buffer.byteLength(html) > WIDGET_BYTES_MAX) throw new ToolError("Widget HTML too large (2 MiB UTF-8).");
-				return { widget: await create(ctx, workspace, name, WidgetKind, { html }), workspace };
+				const widget = await create(ctx, workspace, name, WidgetKind, { html });
+				audit?.target({ workspace, thing: widget });
+				return { widget, workspace };
 			},
 		}),
 		tool({
@@ -331,9 +337,9 @@ export function thingTools(self: Self<PiRoamPrincipal>, catalog: () => readonly 
 			input: obj({ workspace, widget, changes: Changes }),
 			openWorld: true,
 			destructive: true,
-			async run({ workspace, widget, changes }, { ctx }) {
+			async run({ workspace, widget, changes }, { ctx, audit }) {
 				const ops = stateOps(changes);
-				const current = await open(ctx, stateChange, { workspace, thing: widget });
+				const current = await open(ctx, stateChange, { workspace, thing: widget }, audit);
 				const { revision } = await checked(
 					current().live.changeState({ ops }, ctx),
 					"Widget change refused. Check access and state size (1 MiB).",
@@ -353,10 +359,11 @@ export function thingTools(self: Self<PiRoamPrincipal>, catalog: () => readonly 
 			thing: opt(str<ThingId>({ min: 1, max: 200 })),
 		}),
 		readOnly: true,
-		async run({ workspace: via, kind, thing }, { ctx }) {
+		async run({ workspace: via, kind, thing }, { ctx, audit }) {
 			if ((kind === undefined) === (thing === undefined))
 				throw new ToolError("Supply exactly one of kind or thing.");
 			const at = thing ? (await locate(ctx, via, thing))() : undefined;
+			if (at && thing) audit?.target({ workspace: via, thing });
 			const name = at?.row.kind ?? kind!;
 			const native_make = at ? undefined : await makeOffer(ctx, via, name);
 			const info = kinds.value.get(name)?.value;

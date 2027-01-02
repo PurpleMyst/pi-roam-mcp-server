@@ -20,7 +20,13 @@ export class Picture {
 		this.png = png;
 	}
 }
-export class ToolError extends Error {}
+export class ToolError extends Error {
+	readonly reason: import("./activity.ts").AuditReason;
+	constructor(message: string, reason: import("./activity.ts").AuditReason = "refused") {
+		super(message);
+		this.reason = reason;
+	}
+}
 
 // Public IDs are concrete. In particular, never accept the empty native alias for Global.
 export const workspaceId = str<WorkspaceId>({ min: 1, max: 200 });
@@ -60,7 +66,7 @@ export async function checked<T>(call: Promise<T>, refusal: string): Promise<T> 
 			isChordError(error, "gone") ||
 			(isChordError(error, "invalid") && error.reason === "args")
 		)
-			throw new ToolError(refusal);
+			throw new ToolError(refusal, "unavailable");
 		throw error;
 	}
 }
@@ -90,5 +96,8 @@ function invalidAt(schema: Schema, error: string) {
 export function validate(spec: Tool, args: unknown) {
 	const error = checkValue(spec.input, args);
 	if (error !== undefined)
-		throw new ToolError(`Invalid arguments for ${spec.name}${invalidAt(spec.input, error)}. Check tools/list.`);
+		throw new ToolError(
+			`Invalid arguments for ${spec.name}${invalidAt(spec.input, error)}. Check tools/list.`,
+			"invalid_args",
+		);
 }
