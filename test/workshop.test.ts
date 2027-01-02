@@ -9,6 +9,7 @@ import { FILES_PAGE, FolderListing } from "@earendil-works/pi-roam/v1/files";
 import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { control } from "../control.ts";
+import { relay } from "./address.ts";
 import { fixture } from "./pi.ts";
 
 async function workshop(t: TestContext) {
@@ -166,4 +167,68 @@ test("losing machine Use keeps native in-folder Reads only; losing session acces
 	await assert.rejects(call("roam.file.list", { session }), /Session unavailable/);
 	await assert.rejects(call("roam.file.read", { session, path: "message.txt" }), /Session unavailable/);
 	await assert.rejects(call("roam.shell.exec", { session, command: "pwd" }), /Session unavailable/);
+});
+
+test("file.inspect exposes native viewer targets under Read without reading content", async (t) => {
+	const { call, session, location, home, role, machineRole, server } = await workshop(t);
+	const { machine, folder } = location;
+	const png = join(folder, "image #1.png");
+	await writeFile(png, new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]));
+	await writeFile(join(folder, "large.txt"), Buffer.alloc(1048577, 65));
+	await writeFile(join(home, "outside"), "private");
+	await symlink(join(home, "outside"), join(folder, "link"));
+	await symlink(png, join(folder, "image-link"));
+	await role("participant");
+	await machineRole("viewer");
+	await relay(server, "https://relay.example/pi/one");
+	const image = await call("roam.file.inspect", { session, path: "image #1.png", expected_location: location });
+	assert.equal(image.kind, "file");
+	assert.equal(image.path, png);
+	assert.equal(image.size, 8);
+	assert.ok(image.modified > 0);
+	assert.equal(image.folder, folder);
+	assert.equal((await call("roam.file.inspect", { session, path: "image-link" })).path, png);
+	assert.equal((await call("roam.file.inspect", { session, path: "large.txt" })).size, 1048577);
+	const dir = await call("roam.file.inspect", { session, path: "." });
+	assert.equal(dir.kind, "directory");
+	const root = new URL("../node_modules/@earendil-works/pi-roam/", import.meta.url);
+	const { routeOf } = await import(new URL("dist/src/api/v1/web/route.js", root).href);
+	const { filesRoute, filesPaneRoute } = await import(new URL("plugins/files/spot.ts", root).href);
+	// Strip relay prefix for the browser's native route parser.
+	const native = (url: string) => routeOf(url.replace("/pi/one/at/", "/at/")).piece;
+	const imageRoute = native(image.url);
+	assert.deepEqual(imageRoute.slice(0, 2), ["~side", "pi.files.file"]);
+	assert.deepEqual(filesRoute.parse(imageRoute.slice(2)).value, { machine, path: png });
+	const folderRoute = native(dir.url);
+	assert.deepEqual(folderRoute.slice(0, 2), ["~side", "pi.files.pane"]);
+	assert.deepEqual(filesPaneRoute.parse(folderRoute.slice(2)).value, { spot: { machine, path: folder } });
+	await assert.rejects(call("roam.file.inspect", { session, path: "link" }), /Path unavailable/);
+	await assert.rejects(call("roam.file.inspect", { session, path: "missing" }), /Path unavailable/);
+	await assert.rejects(
+		call("roam.file.inspect", { session, path: "image #1.png", expected_location: { ...location, folder: home } }),
+		/location changed/,
+	);
+});
+
+test("file.read revision guards Unicode paging and same-size edits", async (t) => {
+	const { call, session, location } = await workshop(t);
+	const path = join(location.folder, "message.txt");
+	await writeFile(path, "A🌿B");
+	const first = await call("roam.file.read", { session, path: "message.txt", limit: 2, expected_location: location });
+	assert.equal(first.text, "A🌿");
+	assert.equal(first.path, path);
+	assert.equal(first.folder, location.folder);
+	assert.equal(first.offset, 0);
+	assert.equal(first.next_offset, 2);
+	assert.match(first.revision, /^[0-9a-f]{64}$/);
+	const args = { session, path: "message.txt", offset: first.next_offset, expected_revision: first.revision };
+	const second = await call("roam.file.read", args);
+	assert.equal(second.text, "B");
+	assert.equal(second.revision, first.revision);
+	await writeFile(path, "A🌿C");
+	await assert.rejects(call("roam.file.read", args), /File changed between pages/);
+	const revised = await call("roam.file.read", { session, path: "message.txt" });
+	assert.notEqual(revised.revision, first.revision);
+	assert.equal(revised.size, first.size);
+	assert.equal((await call("roam.file.read", { session, path: "message.txt", offset: 2 })).text, "C");
 });

@@ -1,4 +1,5 @@
 // Work at the main conversation's location, as the person. No worker, terminal IDs or fallback to the server's shell.
+import { createHash } from "node:crypto";
 import {
 	bool,
 	type Context,
@@ -128,17 +129,18 @@ async function atPath<T>(
 	call: Call,
 	session: SessionId,
 	path: string,
-	read: (file: { machine: LocationInput["machine"]; path: string; context: Context }) => Promise<T>,
+	read: (file: { machine: LocationInput["machine"]; folder: string; path: string; context: Context }) => Promise<T>,
+	expected?: LocationInput,
 ) {
 	const {
 		location: { machine, folder },
-	} = await current(call, session);
+	} = await current(call, session, expected);
 	const full = resolvedPath(folder, path);
 	if (!full || full.length > 4096 || pathParts(full)?.rules.system !== pathParts(folder)?.rules.system)
 		throw new ToolError("Invalid path for this machine.");
 	const context = withAbortSignal(AbortSignal.timeout(15_000), call.ctx);
 	try {
-		const result = await read({ machine, path: full, context });
+		const result = await read({ machine, folder, path: full, context });
 		call.audit?.target({ session, machine });
 		call.audit?.correlate("file", full);
 		return result;
@@ -269,36 +271,100 @@ export const workshopTools: Tool[] = [
 		},
 	}),
 	tool({
+		name: "roam.file.inspect",
+		openWorld: true,
+		readOnly: true,
+		description:
+			"Inspect file or folder metadata and open its native Files viewer, including binaries and large files. No content or signed download link. Machine Read is scoped; Use can reach outside the project.",
+		input: obj({
+			session: sessionId,
+			path: filePath,
+			expected_location: opt(LocationInput),
+		}),
+		async run({ session, path, expected_location }, call) {
+			return atPath(
+				call,
+				session,
+				path,
+				async ({ machine, folder, path, context }) => {
+					const files = await call.ctx.get(Files, { workspace: session, machine });
+					const entry = await files.info({ path }, context);
+					return {
+						session,
+						machine,
+						folder,
+						...entry,
+						...arrival(
+							await publicBase(call.ctx),
+							session,
+							[
+								"-",
+								"~side",
+								entry.kind === "directory" ? "pi.files.pane" : "pi.files.file",
+								machine,
+								...pathSegments(entry.path),
+							],
+							true,
+						),
+					};
+				},
+				expected_location,
+			);
+		},
+	}),
+	tool({
 		name: "roam.file.read",
 		openWorld: true,
 		readOnly: true,
 		description:
-			"Read a UTF-8 file ≤1 MiB. Offset and limit count code points. Page via next_offset. Machine Use can reach outside the project.",
+			"Read a UTF-8 file ≤1 MiB. Offset and limit count code points. Page via next_offset and expected_revision to reject edits between pages. Machine Use can reach outside the project.",
 		input: obj({
 			session: sessionId,
 			path: filePath,
 			offset: opt(int({ min: 0, max: FILES_TEXT_MAX })),
 			limit: opt(described(int({ min: 1, max: 16384 }), "Characters per page (default 8,192).")),
+			expected_revision: opt(
+				described(
+					str({ min: 64, max: 64, pattern: "^[0-9a-f]{64}$" }),
+					"Pass revision from the first page to refuse a changed file.",
+				),
+			),
+			expected_location: opt(LocationInput),
 		}),
-		async run({ session, path, offset = 0, limit = 8192 }, call) {
-			return atPath(call, session, path, async ({ machine, path, context }) => {
-				const files = await call.ctx.get(Files, { workspace: session, machine });
-				const file = await files.read({ path }, context);
-				if (file.kind !== "text")
-					throw new ToolError("This file is not UTF-8 text or exceeds the 1 MiB Files preview limit.");
-				return {
-					...arrival(
-						await publicBase(call.ctx),
+		async run({ session, path, offset = 0, limit = 8192, expected_revision, expected_location }, call) {
+			return atPath(
+				call,
+				session,
+				path,
+				async ({ machine, folder, path, context }) => {
+					const files = await call.ctx.get(Files, { workspace: session, machine });
+					const file = await files.read({ path }, context);
+					if (file.kind !== "text")
+						throw new ToolError(
+							"This file is not UTF-8 text or exceeds the 1 MiB Files preview limit. Use roam.file.inspect for metadata.",
+						);
+					const revision = createHash("sha256").update(file.text, "utf8").digest("hex");
+					if (expected_revision !== undefined && expected_revision !== revision)
+						throw new ToolError("File changed between pages. Restart at offset 0 without expected_revision.");
+					return {
+						...arrival(
+							await publicBase(call.ctx),
+							session,
+							["-", "~side", "pi.files.file", machine, ...pathSegments(path)],
+							true,
+						),
 						session,
-						["-", "~side", "pi.files.file", machine, ...pathSegments(path)],
-						true,
-					),
-					session,
-					machine,
-					size: file.size,
-					...textPage(file.text, offset, limit),
-				};
-			});
+						machine,
+						folder,
+						path,
+						offset,
+						revision,
+						size: file.size,
+						...textPage(file.text, offset, limit),
+					};
+				},
+				expected_location,
+			);
 		},
 	}),
 ];

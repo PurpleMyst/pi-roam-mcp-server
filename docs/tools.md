@@ -6,7 +6,7 @@
 
 - For an exact message, use `roam.conversation.read` with session, conversation and entry. Search hits and conversation keys alone are not verified message links.
 - For a Thing, use `roam.thing.describe` through the same workspace you read it through. `url` opens the Thing directly. Use `session_url` when available to open it beside the conversation. These views can differ.
-- Use `roam.file.read` for one file. List and search links open the folder, not individual hits. Paths can change.
+- Use `roam.file.inspect` for metadata and a native file-viewer link (also for binaries or large files); use `roam.file.read` to read text. List and search links open the folder, not individual hits. Paths can change.
 
 Each person can start 20 calls per second, burst 120, shared across `tools/call` and `events/*`. Rate-limited calls never start or enter the activity log. Slow down; don’t replay a batch. Tool discovery and webhook deliveries don’t count.
 
@@ -234,7 +234,8 @@ Comments require session presence, not machine access. Repository views use main
 | --- | --- |
 | `roam.file.list` | Browse a folder through Roam Files, starting at the main working directory. |
 | `roam.file.search` | Search paths by `query` below optional `path`. Up to 20 ranked relative hits, not file contents. Optional `only: "folders"`. |
-| `roam.file.read` | Read a UTF-8 file up to 1 MiB. Offsets and limits count Unicode code points. |
+| `roam.file.inspect` | File or folder metadata (resolved native path, kind, size, modification time and viewer URL), including non-text files and files above 1 MiB. |
+| `roam.file.read` | Read a UTF-8 file up to 1 MiB. Offsets and limits count Unicode code points. Pass returned `revision` as `expected_revision` on subsequent pages; if refused because content changed, restart at offset 0. |
 | `roam.shell.exec` | Run an unsandboxed command in a fresh noninteractive shell with a minimal environment. |
 
 Use the hit’s path relative to the returned search folder. `partial` means the native search may have missed results. Machine Read is scoped to allowed folders and uploads. Machine Use can reach outside the project. Commands need both Editor in the session and machine Use. The shell gets the machine home, not the server environment or your login PATH. Use absolute paths or explicitly configure the toolchain on that machine. Pass the `location` from inspect as `expected_location`. Check `exit_code`, `timed_out` and `omitted_bytes`: a returned call can still mean a failed command. Only the last 16 KiB are returned.
