@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { BACKGROUND_CONTEXT as context, until } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, SIGN_IN_STORAGE, until } from "@earendil-works/pi-roam/v1";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { FILES_PAGE, FolderListing } from "@earendil-works/pi-roam/v1/files";
 import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { BROWSER_SKIP, Browser, DESKTOP } from "@earendil-works/pi-roam/v1/testing";
 import { control } from "../control.ts";
 import { relay } from "./address.ts";
 import { fixture } from "./pi.ts";
@@ -231,4 +233,45 @@ test("file.read revision guards Unicode paging and same-size edits", async (t) =
 	assert.notEqual(revised.revision, first.revision);
 	assert.equal(revised.size, first.size);
 	assert.equal((await call("roam.file.read", { session, path: "message.txt", offset: 2 })).text, "C");
+});
+
+test("file.inspect image viewer opens in a native browser", { skip: BROWSER_SKIP }, async (t) => {
+	const { call, session, location, owner, server } = await workshop(t);
+	const path = join(location.folder, "pixel #1.png");
+	await writeFile(
+		path,
+		Buffer.from(
+			"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR9sAAAAASUVORK5CYII=",
+			"base64",
+		),
+	);
+	await relay(server, "https://relay.example");
+	const result = await call("roam.file.inspect", { session, path });
+	assert.ok(result.url);
+	const issued = await server.host.root(
+		async (ctx) =>
+			(await ctx.get(SignIns, {})).issue(
+				{
+					person: owner.person,
+					name: owner.name,
+					provider: "test",
+					subject: owner.person,
+					label: "browser test",
+					kind: "browser",
+				},
+				ctx,
+			),
+		context,
+	);
+	const browser = await Browser.start();
+	t.after(() => browser.close());
+	const origin = "http://127.0.0.1:" + server.port;
+	await browser.open(origin + "/_pi-roam/signed-in");
+	await browser.size(DESKTOP);
+	await browser.evaluate(`localStorage.setItem(${JSON.stringify(SIGN_IN_STORAGE)}, ${JSON.stringify(issued.token)})`);
+	const native = new URL(result.url);
+	await browser.open(origin + native.pathname + native.search);
+	await browser.wait(
+		`Array.from(document.querySelectorAll("[data-files-file]")).some(el=>el.getAttribute("data-files-file")===${JSON.stringify(path)} && Array.from(el.querySelectorAll("img")).some(img=>img.complete && img.naturalWidth===1))`,
+	);
 });
