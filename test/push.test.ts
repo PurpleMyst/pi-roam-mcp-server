@@ -115,6 +115,9 @@ test("MCP follows someone else’s existing session; only new signed metadata le
 		active: 1,
 		mentions: 0,
 		nextExpiry: Date.parse(result.refreshBefore),
+		pending: 0,
+		oldestAgeMs: null,
+		delivery: null,
 	});
 	const verify = calls[0];
 	assert.equal(verify.body.type, "verification");

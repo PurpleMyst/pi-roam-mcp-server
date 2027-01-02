@@ -102,7 +102,14 @@ test("CLI enrollment persists without overriding a subsequent permission change"
 	server = await server.restart(ctx);
 	const fresh = await run("status");
 	assert.equal(fresh.peers[0].person, reviewer.person);
-	assert.deepEqual(fresh.peers[0].subscriptions, { active: 0, mentions: 0, nextExpiry: null });
+	assert.deepEqual(fresh.peers[0].subscriptions, {
+		active: 0,
+		mentions: 0,
+		nextExpiry: null,
+		pending: 0,
+		oldestAgeMs: null,
+		delivery: null,
+	});
 	const entry = { at: "2026-01-01T00:00:00Z", person: reviewer.person, operation: "roam.person.self", ok: true };
 	await writeFile(join(server.dataDir, "roam-mcp", "activity.jsonl"), `${JSON.stringify(entry)}\n`.repeat(3000), {
 		mode: 0o600,
