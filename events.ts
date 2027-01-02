@@ -1,4 +1,5 @@
 // OpenAI MCP Events for Pi Roam. One ordered delivery worker per authenticated subscription.
+import { EventAudit } from "./event-audit.ts";
 import { EventError, type EventOptions, type Events, type Mention } from "./events-api.ts";
 import {
 	definition,
@@ -18,7 +19,14 @@ type Watch = { sub: Subscription; stop: AbortController; busy: boolean };
 type Pending = { id: string; person: string };
 type ManagedEvents = Events & {
 	mention(input: Mention): Promise<void>;
-	stats(person: string): { active: number; mentions: number; nextExpiry: number | null };
+	stats(person: string): {
+		active: number;
+		mentions: number;
+		nextExpiry: number | null;
+		pending: number;
+		oldestAgeMs: number | null;
+		delivery: ReturnType<EventAudit["stats"]>;
+	};
 	revoke(person: string): void;
 };
 const backoff = [1000, 2000, 4000];
@@ -29,6 +37,7 @@ const subscriptionsPerPerson = 32;
 
 export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEvents {
 	const { initial, ...store } = openStore(dir, validSubscription);
+	const audit = new EventAudit(dir);
 	const verify = verifier();
 	const watches = new Map<string, Watch>();
 	const pending = new Map<AbortController, Pending>();
@@ -47,16 +56,19 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 		store.put(next);
 		w.sub = next;
 	}
-	function remove(w: Watch) {
+	function remove(w: Watch, reason: "dropped_expired" | "dropped_access" | "dropped_cancelled" | "gone") {
 		if (w.stop.signal.aborted) return;
 		store.remove(w.sub.id);
 		watches.delete(w.sub.id);
 		w.stop.abort();
+		if (reason === "gone") {
+			if (w.sub.queue.length > 1) audit.record(w.sub, "dropped_gone", { count: w.sub.queue.length - 1 });
+		} else if (w.sub.queue.length) audit.record(w.sub, reason, { count: w.sub.queue.length });
 	}
 	function active(w: Watch) {
 		if (w.stop.signal.aborted) return false;
 		if (w.sub.expires > Date.now()) return true;
-		remove(w);
+		remove(w, "dropped_expired");
 		return false;
 	}
 	// Check before waking a worker and again at commit: handshakes can finish out of order.
@@ -79,7 +91,7 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 		if (!session) return false;
 		const permitted = await canRead(w.sub.who, session);
 		// Revoking one session doesn't cancel a person's other mentions.
-		if (!permitted && w.sub.session !== null) remove(w);
+		if (!permitted && w.sub.session !== null) remove(w, "dropped_access");
 		return permitted && active(w);
 	}
 	async function signingKeys(w: Watch) {
@@ -87,42 +99,59 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 		const { secret, previous } = w.sub;
 		return previous && previous.until > Date.now() ? [secret, previous.secret] : [secret];
 	}
-	function advance(w: Watch) {
+	function advance(
+		w: Watch,
+		stage: "retired_confirmed" | "retired_unconfirmed" | "dropped_access" | "dropped_cancelled",
+	) {
 		const { sub } = w;
 		// Commit replay protection with the dequeue, including across renewals and process restarts.
 		const retired =
 			sub.session === null ? { recent: [...(sub.recent ?? []), sub.queue[0].id].slice(-queueLimit) } : {};
 		update(w, { queue: sub.queue.slice(1), attempts: 0, retryAt: 0, ...retired });
+		audit.record(sub, stage, { pulse: stage.startsWith("dropped") ? undefined : sub.queue[0] });
 	}
 	async function drain(w: Watch) {
 		while (active(w) && w.sub.queue.length) {
 			const { attempts, retryAt } = w.sub;
 			if (attempts > backoff.length) {
-				advance(w);
+				advance(w, "retired_unconfirmed");
 				continue;
 			}
 			if (retryAt > Date.now()) return;
 			if (w.sub.session === null && !(await readable(w))) {
-				if (active(w)) advance(w);
+				if (active(w)) advance(w, "dropped_access");
 				continue;
 			}
 			// Reserve an attempt *before* POST. Recovery may retry an ambiguous result with the same eventId,
 			// never indefinitely. A refresh during the handshake affects both signing and subsequent settlement.
 			const delay = backoff[attempts];
 			update(w, { attempts: attempts + 1, retryAt: Date.now() + (delay ?? 0) });
+			const attempted = w.sub;
+			audit.record(attempted, "attempt_reserved", { pulse: attempted.queue[0], attempt: attempts + 1 });
 			const outcome = await deliver(w.sub, event(w.sub), attempts, w.stop.signal, () => signingKeys(w));
+			if (outcome === "accepted")
+				audit.record(attempted, "callback_accepted", { pulse: attempted.queue[0], attempt: attempts + 1 });
 			if (!active(w)) return;
 			if (outcome === "gone") {
-				remove(w);
+				audit.record(attempted, "gone", { pulse: attempted.queue[0], attempt: attempts + 1 });
+				remove(w, "gone");
 				return;
 			}
 			if (outcome === "retry" && delay !== undefined) {
 				update(w, { retryAt: Date.now() + delay });
+				audit.record(attempted, "retry_scheduled", { pulse: attempted.queue[0], attempt: attempts + 1 });
 				return;
 			}
 			if (outcome !== "accepted" && outcome !== "cancelled")
 				console.warn("Pi Roam MCP Server: webhook delivery not confirmed; retiring notification.");
-			advance(w);
+			advance(
+				w,
+				outcome === "accepted"
+					? "retired_confirmed"
+					: outcome === "cancelled"
+						? "dropped_cancelled"
+						: "retired_unconfirmed",
+			);
 		}
 	}
 	async function poll(w: Watch) {
@@ -137,11 +166,12 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 			const page = await observe(who, session, cursor);
 			if (!active(w)) return;
 			if (!page) {
-				remove(w);
+				remove(w, "dropped_access");
 				return;
 			}
 			if (page.cursor === cursor && !page.updates.length) return;
 			update(w, { cursor: page.cursor, queue: notifications(w.sub, page.updates) });
+			for (const pulse of w.sub.queue) audit.record(w.sub, "enqueued", { pulse });
 			await drain(w);
 			if (!page.more || page.cursor === cursor || w.sub.queue.length) return;
 		}
@@ -153,6 +183,7 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 			w.busy = true;
 			void poll(w)
 				.catch(() => {
+					if (!closed) audit.record(w.sub, "observation_failed");
 					if (!closed && Date.now() >= warnAfter) {
 						console.warn(
 							"Pi Roam MCP Server: session observation or durable events update unavailable; will retry.",
@@ -185,7 +216,7 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 			function denied(): never {
 				signal.throwIfAborted();
 				const w = watches.get(next.id);
-				if (w) remove(w);
+				if (w) remove(w, "dropped_access");
 				throw new EventError(-32602, "Session unavailable or not readable.");
 			}
 			// Snapshot before the HTTPS handshake. A fast run can finish during verification.
@@ -235,7 +266,7 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 					const { id } = target(who, params);
 					cancelPending((p) => p.id === id);
 					const w = watches.get(id);
-					if (w) remove(w);
+					if (w) remove(w, "dropped_cancelled");
 					return {};
 				}
 				default:
@@ -251,19 +282,28 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 			);
 			await Promise.all(
 				matches.map(async (w) => {
-					if (!active(w) || !(await canRead(w.sub.who, input.session)) || !active(w)) return;
+					if (!active(w)) return;
+					if (!(await canRead(w.sub.who, input.session))) {
+						audit.record(w.sub, "dropped_access");
+						return;
+					}
+					if (!active(w)) return;
 					const pulse = mentionPulse(w.sub, input);
 					if (
 						w.sub.session !== null ||
 						w.sub.recent?.includes(pulse.id) ||
 						w.sub.queue.some((p) => p.id === pulse.id)
-					)
+					) {
+						audit.record(w.sub, "deduplicated");
 						return;
+					}
 					if (w.sub.queue.length >= queueLimit) {
+						audit.record(w.sub, "dropped_full");
 						console.warn("Pi Roam MCP Server: mention queue full; dropping new notification.");
 						return;
 					}
 					update(w, { queue: [...w.sub.queue, pulse] });
+					audit.record(w.sub, "enqueued", { pulse });
 				}),
 			);
 		},
@@ -271,18 +311,22 @@ export function openEvents({ dir, observe, canRead }: EventOptions): ManagedEven
 			let active = 0;
 			let mentions = 0;
 			let nextExpiry: number | null = null;
+			let pending = 0;
+			let oldestAgeMs: number | null = null;
 			const now = Date.now();
 			for (const { sub } of watches.values()) {
 				if (sub.who.person !== person || sub.expires <= now) continue;
 				active++;
+				pending += sub.queue.length;
+				for (const pulse of sub.queue) oldestAgeMs = Math.max(oldestAgeMs ?? 0, now - pulse.at);
 				if (sub.session === null) mentions++;
 				if (nextExpiry === null || sub.expires < nextExpiry) nextExpiry = sub.expires;
 			}
-			return { active, mentions, nextExpiry };
+			return { active, mentions, nextExpiry, pending, oldestAgeMs, delivery: audit.stats(person) };
 		},
 		revoke(person) {
 			cancelPending((p) => p.person === person);
-			for (const w of watches.values()) if (w.sub.who.person === person) remove(w);
+			for (const w of watches.values()) if (w.sub.who.person === person) remove(w, "dropped_cancelled");
 		},
 		close() {
 			if (closed) return;

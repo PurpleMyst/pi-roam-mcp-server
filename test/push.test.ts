@@ -4,7 +4,16 @@ import { execFileSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import dns from "node:dns/promises";
 import { once } from "node:events";
-import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import https from "node:https";
 import { isIP } from "node:net";
@@ -526,7 +535,14 @@ test("subscription caps hold at commit, preserve renewals and leave another pers
 	assert.equal(last.filter((r) => r.status === "fulfilled").length, 1);
 	reopen();
 	await assert.rejects(add(34), { code: -32603 });
-	assert.deepEqual(env.events.stats(who.person), { active: 32, mentions: 0, nextExpiry: Date.now() + 2000 });
+	assert.deepEqual(env.events.stats(who.person), {
+		active: 32,
+		mentions: 0,
+		nextExpiry: Date.now() + 2000,
+		pending: 0,
+		oldestAgeMs: null,
+		delivery: null,
+	});
 	assert.equal((await subscribe()).id, first.id);
 	const other = { ...who, person: "other" as PersonId };
 	await subscribe({}, other);
@@ -534,7 +550,14 @@ test("subscription caps hold at commit, preserve renewals and leave another pers
 	env.events.revoke(who.person);
 	await assert.rejects(pendingRefresh, { code: -32015, data: { reason: "cancelled" } });
 	reopen();
-	assert.deepEqual(env.events.stats(who.person), { active: 0, mentions: 0, nextExpiry: null });
+	assert.deepEqual(env.events.stats(who.person), {
+		active: 0,
+		mentions: 0,
+		nextExpiry: null,
+		pending: 0,
+		oldestAgeMs: null,
+		delivery: null,
+	});
 	assert.equal(env.events.stats(other.person).active, 1);
 });
 
@@ -716,4 +739,95 @@ test("unsubscribe and ACL loss during TLS, DNS rebinding and HTTP 410 permanentl
 		await tick(5000);
 		assert.equal(calls.length, verified + (cause === "gone" ? 1 : 0), cause);
 	}
+});
+
+test("owner event audit joins durable attempts and callback receipts without message or signing data", async (t) => {
+	const { events, dir, subscribe, tick, settings, calls, state } = setup(t);
+	await subscribe(mentions);
+	const ping = (session: string, entry: string) =>
+		events.mention({ people: [who.person], session, conversation: "conv1", entry });
+	state.permitted = false;
+	await ping("private-target", "private-entry");
+	state.permitted = true;
+	await ping("shared", "entry1");
+	await ping("shared", "entry1");
+	settings.status = 503;
+	await tick();
+	assert.equal(events.stats(who.person).pending, 1);
+	assert.equal(events.stats(who.person).oldestAgeMs, 1000);
+	settings.status = 200;
+	await tick();
+	assert.equal(events.stats(who.person).pending, 0);
+	assert.equal(calls[1].body.eventId, calls[2].body.eventId);
+	const path = join(dir, "event-activity.jsonl");
+	const raw = readFileSync(path, "utf8");
+	for (const sensitive of [delivery.secret, delivery.url, "private-target", "private-entry", who.name])
+		assert.ok(!raw.includes(sensitive));
+	if (process.platform !== "win32") assert.equal(statSync(path).mode & 0o777, 0o600);
+	const rows = raw
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line));
+	assert.deepEqual(
+		rows.map((row) => row.stage),
+		[
+			"dropped_access",
+			"enqueued",
+			"deduplicated",
+			"attempt_reserved",
+			"retry_scheduled",
+			"attempt_reserved",
+			"callback_accepted",
+			"retired_confirmed",
+		],
+	);
+	const linked = rows.filter((row) => row.eventId);
+	t.diagnostic(
+		`Event audit fixture: ${Buffer.byteLength(raw)} bytes total for ${rows.length} rows; ${linked.length} linked rows.`,
+	);
+	assert.equal(linked.length, 6);
+	for (const row of linked) {
+		assert.equal(row.schema, 2);
+		assert.equal(row.eventId, calls[1].body.eventId);
+		assert.equal(row.session, "shared");
+		assert.equal(row.conversation, "conv1");
+		assert.equal(row.entry, "entry1");
+	}
+	assert.equal(events.stats(who.person).delivery?.counts.callback_accepted, 1);
+});
+
+test("event audit failure cannot prevent callback delivery and durable retirement", async (t) => {
+	const { events, dir, subscribe, tick, state, calls } = setup(t);
+	mkdirSync(join(dir, "event-activity.jsonl"));
+	await subscribe();
+	state.pulses.push({ id: "answer", reason: "answer", at: Date.now(), entry: "1" });
+	await tick();
+	assert.equal(calls.length, 2);
+	assert.equal(events.stats(who.person).pending, 0);
+	assert.equal(events.stats(who.person).delivery?.counts.retired_confirmed, 1);
+});
+
+test("event audit preserves history and records gone, retry exhaustion, and a full queue", async (t) => {
+	const { events, dir, subscribe, tick, settings } = setup(t);
+	const path = join(dir, "event-activity.jsonl");
+	const prior = `${" ".repeat(256 * 1024)}\n`;
+	writeFileSync(path, prior, { mode: 0o600 });
+	await subscribe(mentions);
+	const ping = (entry: string) =>
+		events.mention({ people: [who.person], session: "shared", conversation: "conv1", entry });
+	for (let i = 0; i < 65; i++) await ping(String(i));
+	assert.ok(readFileSync(path, "utf8").startsWith(prior));
+	assert.equal(events.stats(who.person).pending, 64);
+	assert.equal(events.stats(who.person).delivery?.counts.dropped_full, 1);
+	settings.status = 503;
+	await tick();
+	await tick();
+	await tick(2000);
+	await tick(4000);
+	assert.equal(events.stats(who.person).delivery?.counts.retired_unconfirmed, 1);
+	settings.status = 410;
+	await tick();
+	assert.equal(events.stats(who.person).delivery?.counts.gone, 1);
+	assert.equal(events.stats(who.person).delivery?.counts.dropped_gone, 62);
+	assert.equal(events.stats(who.person).pending, 0);
 });

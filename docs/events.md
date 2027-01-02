@@ -74,3 +74,22 @@ Verify and deduplicate by `eventId`. Store the notification before acknowledging
 - Renew before `refreshBefore` (maximum lifetime 24 hours). Keep the same person, callback URL, event name and arguments. Refresh preserves the queue and any cursor; after a secret change both keys sign for up to five minutes.
 - Call `events/unsubscribe` with the same name, arguments, delivery mode and URL. No secret is needed for removal. Alias revocation, expiry or HTTP 410 ends the watch, as does losing Read for a single-session watch. Already dispatched data cannot be recalled.
 - Verification can be reused for ten minutes for one person, URL and secret. Delivery still checks DNS; a mixed public/private or blocked answer ends the watch. At startup a malformed stored subscription is removed with a generic warning. Reconcile and resubscribe. Unsafe file permissions, lock failures or an incompatible database still prevent opening the server.
+
+### Owner-local delivery diagnostics
+
+`event-activity.jsonl` beside the private `events.sqlite` store is an append-only
+owner-local trail, separate from tool activity. No automatic history deletion.
+Version 2 records include stable subscription/event IDs and native session,
+conversation, entry and reason when known and authorized. No callback URLs,
+credentials, bodies, sender identity or raw error text. Rejected access,
+deduplication and bulk drops record aggregate counts without target IDs.
+`attempt_reserved` means a retry reservation committed, not a received callback.
+`callback_accepted` means an HTTP success, not that any person saw the message.
+`retired_confirmed` means the dequeue subsequently committed. Delivery retries
+retain the event ID. The audit is best-effort, not atomic with the queue; an
+absent record is not proof of an absent event.
+
+Owner JSON status includes pending count, oldest pending event age in ms, and
+process-local per-peer delivery tallies with a `since` timestamp. Tallies reset
+on restart or bounded tally-cache eviction; durable pending depth does not.
+Idle polling does not write audit rows.
