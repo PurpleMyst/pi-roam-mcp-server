@@ -243,7 +243,10 @@ export function protocol(catalog: () => readonly Tool[]) {
 					const reply = success({
 						isError: true,
 						content: [{ type: "text", text }],
-						structuredContent: { audit_id: attempt.id },
+						// Known safe refusals retain their identical public envelopes.
+						...(!(err instanceof ToolError) || err.reason === "unknown"
+							? { structuredContent: { audit_id: attempt.id } }
+							: {}),
 					});
 					attempt.prepared("prepared_error", Buffer.byteLength(text));
 					return reply;
