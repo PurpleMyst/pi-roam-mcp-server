@@ -6,6 +6,7 @@
 - Owner-local event delivery history and backlog status expose subscription delivery health without message content or signing data. Existing subscriptions and public event payloads are unchanged.
 - New read-only `roam.file.inspect` returns native file metadata and viewer links, including binary and large files. Existing native Read/Use permissions still apply.
 - Text reads return path, offset and a revision hash. Optional `expected_revision` refuses mismatched content when paging; optional `expected_location` guards file inspect/read.
+- Direct Thing links now explicitly select the Coding app in Coding projects and sessions, while Global stays app-neutral.
 - Refresh tool discovery for the new tool and optional arguments. Existing identities, credentials and subscriptions remain compatible.
 
 ## [0.6.0]

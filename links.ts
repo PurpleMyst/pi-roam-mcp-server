@@ -8,6 +8,7 @@ import {
 	Workspace,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { callerKey, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { Call, Tool } from "./contributions.ts";
@@ -46,12 +47,31 @@ export function arrival(base: string | null, workspace: string, piece: string[] 
 	return { url: `${base}/${path}${coding ? "?app=pi.coding.app" : ""}` };
 }
 
-export function thingLink(base: string | null, via: WorkspaceId, row: ThingListRow, tools: readonly Tool[]) {
+// Do not guess the app from a Thing kind (third-party views may serve several apps).
+// Use the caller-visible placement: a Coding project/session normally opens in Coding,
+// but an explicit Things target can otherwise be resolved through Home.
+export async function codingWorkspace(ctx: Call["ctx"], workspace: WorkspaceId) {
+	try {
+		const here = await ctx.get(Workspace, { workspace }, { readyTimeout: 500 });
+		if (here.state.value.kind !== "live" || !here.info.value.present) return false;
+		return here.info.value.kind === Project.name || here.info.value.kind === SessionWorkspace.name;
+	} catch {
+		return false;
+	}
+}
+
+export function thingLink(
+	base: string | null,
+	via: WorkspaceId,
+	row: ThingListRow,
+	tools: readonly Tool[],
+	coding = false,
+) {
 	if (row.hidden || row.blocked || !row.available || !row.letIn || !row.ticks.includes("read"))
 		return unavailable("read_unavailable");
 	if (!tools.some(({ target }) => target?.mainView && target.kind.name === row.kind && target.tick === "read"))
 		return unavailable("unsupported_view");
-	return arrival(base, via, ["t", row.thing]);
+	return arrival(base, via, ["t", row.thing], coding);
 }
 
 // Optional enrichment after a successful operation, including a committed create.
@@ -74,7 +94,7 @@ export async function viewLinks(
 			at.row.kind !== kind
 		)
 			return unavailable("read_unavailable");
-		const direct = thingLink(base, via, at.row, tools());
+		const direct = thingLink(base, via, at.row, tools(), await codingWorkspace(ctx, via));
 		if (!direct.url) return direct;
 		try {
 			const here = await ctx.get(Workspace, { workspace: via }, { readyTimeout: 500 });

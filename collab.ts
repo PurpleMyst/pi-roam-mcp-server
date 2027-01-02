@@ -40,7 +40,7 @@ import {
 	SessionDefaultsKind,
 	SessionWorkspace,
 } from "@earendil-works/pi-roam/v1/sessions";
-import { arrival, publicBase, thingLink, unavailable } from "./links.ts";
+import { arrival, codingWorkspace, publicBase, thingLink, unavailable } from "./links.ts";
 import { displayName, openSession } from "./sessions.ts";
 import { type Call, checked, nameField, type Tool, ToolError, textPage, tool, workspaceId } from "./tools.ts";
 
@@ -248,10 +248,11 @@ export const collabTools = (catalog: () => readonly Tool[]): Tool[] => [
 			visible.sort(compareNames);
 			const end = offset + limit;
 			const tools = catalog();
+			const coding = await codingWorkspace(ctx, workspace);
 			const things = visible.slice(offset, end).map((row) => {
 				const { thing, kind, name, from, ticks } = row;
 				return {
-					...thingLink(base, workspace, row, tools),
+					...thingLink(base, workspace, row, tools, coding),
 					thing,
 					kind,
 					name,
